@@ -4,7 +4,7 @@ assert.equal(target('/pages?create=1&locality=Bondi&site=bondi'),'/pages?create=
 assert.equal(target('/directory/example'),'/directory/example');
 assert.equal(target('/pages?returnTo=https%3A%2F%2Fevil.example'),'/pages');
 for(const value of ['https://evil.example','//evil.example/pages','/\\evil.example/pages','/pages\n','/account','/pages/../../account','/%2F%2Fevil.example',null])assert.equal(target(value),null);
-for(const section of ['', '/appearance','/privacy','/account','/profile','/messaging'])assert.equal(target('/account/settings'+section+'/'),'/account/settings'+section);
+for(const section of ['', '/appearance','/privacy','/account','/profile','/messaging','/instagram','/tiktok'])assert.equal(target('/account/settings'+section+'/'),'/account/settings'+section);
 assert.equal(target('/admin/businesses'),'/admin/businesses');
 assert.equal(target('/admin/arbitrary'),null);
 for(const path of ['/', '/people?q=Maya','/logbook?section=history','/directory?q=Ocean'])assert.equal(target(path),path);

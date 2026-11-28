@@ -36,9 +36,10 @@ function FanActions({actions,kind}){return <div className="ff-action-fan" role="
 function FanBack({onClick,label='Back to page options'}){return <button type="button" className="ff-fan-back" aria-label={label} onClick={onClick}><NavigationIcon name="back"/></button>;}
 export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix='local-menu'}){
  const signedIn=session.status==='ready'&&!!session.user,{member,identityId,showIdentity,restoring}=useAccountIdentity(session),floating=idPrefix==='mobile-menu';
- const path=usePathname(),[pane,setPane]=useState(null),[interactive,setInteractive]=useState(false),[signingOut,setSigningOut]=useState(false),[error,setError]=useState('');
+ const path=usePathname(),[pane,setPane]=useState(null),[interactive,setInteractive]=useState(false);
  const host=useRef(null),toggle=useRef(null),opener=useRef(null),open=pane!==null;
  const {record:adminRecord}=usePageModel(session,'account','status');
+ const adminAction=signedIn&&adminRecord?.data?.admin?[{label:'Superadmin',icon:'pages',href:'/admin/businesses',onClick:()=>setPane(null)}]:[];
  const contextOpen=['context','page','themes'].includes(pane),{flags}=useFeatureFlags(),{links:pageLinks}=contextDestinations(path,flags,session);
  const close=()=>setPane(null),activate=(name,event)=>{opener.current=floating?toggle.current:event.currentTarget;setPane(current=>(current===name||name==='context'&&['page','themes'].includes(current))?null:name);};
  useEffect(()=>{setPane(null);setInteractive(true);},[path]);
@@ -52,13 +53,11 @@ export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix
   document.addEventListener('keydown',key,true);document.addEventListener('pointerdown',dismiss);document.addEventListener('focusin',dismiss);
   return()=>{observer.disconnect();document.removeEventListener('keydown',key,true);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('focusin',dismiss);};
  },[pane]);
- async function logout(){if(signingOut)return;setSigningOut(true);setError('');try{await session.client.signOut();accountPresentation.clear(session.user?.uid);setPane(null);}catch(error){setError(error.message||'Could not log out. Please try again.');}finally{setSigningOut(false);}}
  const portrait=member?<Portrait member={{...member,id:identityId,displayName:member.displayName||'Account'}}/>:<NavigationIcon name="you"/>;
- const panelId=idPrefix+'-panel',title=pane==='primary'?'Navigation':pane==='account'?'Your account':pane==='themes'?'Appearance':pane==='page'?'On this page':'Page options';
- const accountActions=signedIn?[{label:'Settings',icon:'settings',href:'/account/settings',onClick:close},...(adminRecord?.data?.admin?[{label:'Superadmin',icon:'pages',href:'/admin/businesses',onClick:close}]:[]),{label:signingOut?'Logging out…':'Log out',icon:'logout',onClick:logout,disabled:signingOut}]:restoring?[{label:'Loading…',icon:'you',disabled:true}]:[{label:'Sign in',icon:'you',href:'/account',onClick:close}];
- const directSignIn=!signedIn&&!restoring,AccountTrigger=directSignIn?'a':'button';
+ const panelId=idPrefix+'-panel',title=pane==='primary'?'Navigation':pane==='themes'?'Appearance':pane==='page'?'On this page':'Page options';
+ const directSignIn=!signedIn&&!restoring,AccountTrigger=restoring?'button':'a';
  const accountControls=(<div className="ff-account-widget" aria-busy={restoring||undefined}>
-   <AccountTrigger type={directSignIn?undefined:"button"} href={directSignIn?"/account":undefined} data-signin-direct={directSignIn?true:undefined} className={'ff-account-profile ff-avatar-toggle'+(signedIn?' ff-account-mobile-link':' ff-signin')} disabled={directSignIn?undefined:!interactive||floating&&restoring} aria-label={directSignIn?'Sign in':pane==='account'?'Close account menu':'Open account menu'} aria-haspopup={directSignIn?'dialog':undefined} aria-expanded={directSignIn?undefined:pane==='account'} aria-controls={directSignIn?undefined:panelId} onClick={directSignIn?event=>{event.preventDefault();requestSignIn('/account',event.currentTarget);close();}:event=>activate('account',event)} onContextMenu={directSignIn?undefined:event=>{event.preventDefault();activate('context',event);}}>
+   <AccountTrigger type={restoring?"button":undefined} href={restoring?undefined:directSignIn?"/account":"/account/settings"} data-signin-direct={directSignIn?true:undefined} className={'ff-account-profile ff-avatar-toggle'+(signedIn?' ff-account-mobile-link':' ff-signin')} disabled={restoring?true:undefined} aria-label={directSignIn?'Sign in':restoring?'Loading account…':'Account'} aria-current={signedIn&&path.startsWith('/account/settings')?'page':undefined} aria-haspopup={directSignIn?'dialog':undefined} onClick={directSignIn?event=>{event.preventDefault();requestSignIn('/account',event.currentTarget);close();}:close} onContextMenu={directSignIn?undefined:event=>{event.preventDefault();activate('context',event);}}>
     {portrait}{floating&&<span className="ff-branch-caption">{directSignIn?'Sign in':'Account'}</span>}<span className="ff-account-copy"><strong>{directSignIn?'Sign in':accountLabel||member?.displayName||(restoring?'Loading account…':signedIn?'Your account':'Sign in')}</strong></span>
    </AccountTrigger>
    <button type="button" className="ff-context-toggle" disabled={!interactive} aria-label={contextOpen?'Close page options':'Open page options'} aria-expanded={contextOpen} aria-controls={panelId} onClick={event=>activate('context',event)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>{floating&&<span className="ff-branch-caption">Page options</span>}</button>
@@ -66,19 +65,14 @@ export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix
  return <div className={'ff-utility-menu ff-navigation-controls'+(floating?' ff-floating-controls':'')+(!showIdentity?' ff-guest-account':'')+(restoring?' ff-account-restoring':'')} data-pane={pane||'closed'} ref={host}>
   {!floating&&accountControls}
   {floating&&<button ref={toggle} type="button" id={idPrefix+'-toggle'} className="ff-menu-toggle ff-primary-fab" disabled={!interactive} aria-label={open?'Close menu':'Open menu'} aria-expanded={open} aria-controls={panelId} onClick={event=>{opener.current=event.currentTarget;setPane(current=>current?null:'primary');}}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d={open?'m6 6 12 12M18 6 6 18':'M4 6h16M4 12h16M4 18h16'}/></svg></button>}
-  <nav id={panelId} className={'ff-menu-panel ff-layered-menu ff-pane-'+(pane||'closed')} data-placement={menuPlacement} data-fan={floating&&open?'true':undefined} data-fan-origin={pane==='account'?'account':pane==='primary'?'primary':'context'} aria-label={title} hidden={!open}>
+  <nav id={panelId} className={'ff-menu-panel ff-layered-menu ff-pane-'+(pane||'closed')} data-placement={menuPlacement} data-fan={floating&&open?'true':undefined} data-fan-origin={pane==='primary'?'primary':'context'} aria-label={title} hidden={!open}>
    <div className="ff-menu-heading"><span className="ff-menu-eyebrow">{title}</span><button type="button" className="ff-panel-close" aria-label="Close navigation panel" onClick={()=>{close();opener.current?.focus();}}>×</button></div>
    {floating&&<div className="ff-stack-items" hidden={pane!=='primary'}><PrimaryNavigation className="ff-mobile-destinations ff-fan-destinations" session={session} onNavigate={close} fanOut/>{accountControls}</div>}
-   {pane==='account'&&(floating?<FanActions kind="account" actions={accountActions}/>:<>
-    <div className="ff-menu-identity">{portrait}<div><strong>{member?.displayName||(restoring?'Restoring your account…':signedIn?'Your account':'Make it your coast')}</strong><span>{restoring?'Your menu is ready while your account loads.':signedIn?'Account & preferences':'Sign in to save places and sessions.'}</span></div></div>
-    <div className="ff-menu-actions">{signedIn?<><a href="/account/settings" onClick={close}><NavigationIcon name="settings"/><span>Settings</span><span aria-hidden="true">↗</span></a>{adminRecord?.data?.admin&&<a href="/admin/businesses" onClick={close}><NavigationIcon name="pages"/><span>Superadmin</span><span aria-hidden="true">↗</span></a>}<button type="button" disabled={signingOut} onClick={logout}><span>{signingOut?'Logging out…':'Log out'}</span><span aria-hidden="true">↗</span></button></>:!restoring&&<a href="/account" onClick={close}><span>Sign in</span><span aria-hidden="true">↗</span></a>}</div>
-   </>)}
-   
-   {pane==='context'&&(floating?<FanActions kind="context" actions={[...(pageLinks.length?[{label:'This page',icon:'pages',onClick:()=>setPane('page')}]:[]),{label:'Appearance',icon:'appearance',onClick:()=>setPane('themes')}]}/>:<><ContextNavigation session={session} onNavigate={close}/><ThemeSettings compact/></>)}
+   {pane==='context'&&(floating?<FanActions kind="context" actions={[...adminAction,...(pageLinks.length?[{label:'This page',icon:'pages',onClick:()=>setPane('page')}]:[]),{label:'Appearance',icon:'appearance',onClick:()=>setPane('themes')}]}/>:<><ContextNavigation session={session} onNavigate={close}/>{adminAction.length>0&&<div className="ff-menu-actions"><a href="/admin/businesses" onClick={close}>Superadmin</a></div>}<ThemeSettings compact/></>)}
    {floating&&pane==='page'&&<><FanActions kind="context" actions={pageLinks.map(([label,href,icon])=>({label,href,icon,onClick:close}))}/><FanBack onClick={()=>setPane('context')}/></>}
    {floating&&pane==='themes'&&<><ThemeSettings compact fanOut/><FanBack onClick={()=>setPane('context')}/></>}
-   {floating&&['account','context'].includes(pane)&&<FanBack label="Back to main menu" onClick={()=>setPane('primary')}/>}
-   {error&&pane==='account'&&<p className="ff-menu-error" role="status">{error}</p>}
+   {floating&&pane==='context'&&<FanBack label="Back to main menu" onClick={()=>setPane('primary')}/>}
+
   </nav>
  </div>;
 }

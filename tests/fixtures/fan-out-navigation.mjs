@@ -41,3 +41,10 @@ export async function checkDirectSignIn(page,host){
  await expect(dialog).toBeVisible();await expect(host.locator('.ff-pane-account')).toHaveCount(0);assert.equal(page.url(),before,'Sign in opens directly without navigating away');
  await dialog.getByRole('button',{name:'Close sign in',exact:true}).click();if(floating)await checkMenuFocus(host,'Open menu');else await expect(link).toBeFocused({timeout:30000});
 }
+
+export async function checkAccountLink(page,host){
+ const floating=await host.locator('.ff-primary-fab').count()>0;if(floating){await checkSingleFab(host);await host.getByRole('button',{name:'Open menu',exact:true}).click();}
+ const link=host.getByRole('link',{name:'Account',exact:true});await expect(link).toBeVisible();await expect(link).toHaveAttribute('href','/account/settings');
+ await expect(host.getByRole('button',{name:'Open account menu',exact:true})).toHaveCount(0);await expect(link).not.toHaveAttribute('aria-expanded');
+ if(floating){await page.keyboard.press('Escape');await checkMenuFocus(host,'Open menu');}
+}

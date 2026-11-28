@@ -154,7 +154,9 @@ export var pages = {
       "/account/settings/privacy",
       "/account/settings/appearance",
       "/account/settings/account",
-      "/account/settings/messaging"
+      "/account/settings/messaging",
+      "/account/settings/instagram",
+      "/account/settings/tiktok"
     ],
     "area":"member",
     "models":{},

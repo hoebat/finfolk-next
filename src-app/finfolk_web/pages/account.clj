@@ -26,7 +26,7 @@
    "account-checkin" {"routes" ["/account/checkin"] "area" "member"
                        "models" {"checkins" (seed/read-model "myCheckins")}
                        "actions" {"checkin" (seed/action "checkin") "remove" (seed/action "removeCheckin")}}
-   "account-settings" {"routes" ["/account/settings" "/account/settings/profile" "/account/settings/privacy" "/account/settings/appearance" "/account/settings/account" "/account/settings/messaging"] "area" "member" "models" {} "actions" {}
+   "account-settings" {"routes" ["/account/settings" "/account/settings/profile" "/account/settings/privacy" "/account/settings/appearance" "/account/settings/account" "/account/settings/messaging" "/account/settings/instagram" "/account/settings/tiktok"] "area" "member" "models" {} "actions" {}
                         "adapters" ["theme" "offline-storage" "messaging-settings"]}
    "site-submissions" {"routes" ["/account/sites"] "area" "member"
                         "models" {"submissions" (seed/read-model "mySiteSubmissions")}

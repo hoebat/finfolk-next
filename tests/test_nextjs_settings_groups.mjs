@@ -18,7 +18,7 @@ try{
   await page.locator('.settings-row').first().waitFor();
   assert.equal(new URL(page.url()).pathname,'/account/settings');
   await page.waitForFunction(()=>!document.body.classList.contains('finfolk-auth-layout'));
-  assert.equal(await page.locator('.settings-group').count(),3);
+  assert.equal(await page.locator('.settings-group').count(),4);
   assert.equal(await page.locator('.settings-navigation').isVisible(),width>900);
   assert.equal(await page.locator('.settings-navigation a[href="/account/settings/profile"]').count(),0);
   assert.equal(await page.locator('.settings-navigation a[href="/account/settings/messaging"]').count(),0);
@@ -53,7 +53,7 @@ try{
   await page.locator('.settings-row').filter({hasText:'Account access'}).click();
   await page.getByRole('heading',{name:'Email & sign-in',exact:true}).waitFor();
   await page.getByRole('button',{name:'Open menu',exact:true}).click();
-  assert.equal(await page.getByRole('navigation',{name:'Account and settings',exact:true}).getByRole('link',{name:'Settings',exact:true}).getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('.ff-mobile-navigation').getByRole('link',{name:'Account',exact:true}).getAttribute('aria-current'),'page');
   await page.getByRole('button',{name:'Close menu',exact:true}).click();
   await page.getByText('Delete my account',{exact:true}).click();
   await page.getByLabel('Password to confirm deletion').fill('wrong');

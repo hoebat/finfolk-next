@@ -90,3 +90,5 @@
 :root[data-theme] .ff-account-workspace .ff-settings :is(p,small,.profile-small){color:var(--settings-muted)!important}
 :root[data-theme] .ff-account-workspace .ff-settings :is(.account-card,.profile-editor fieldset){background:var(--settings-surface)!important;color:var(--settings-ink)!important}
 :root[data-theme] .ff-account-workspace .ff-settings :is(.settings-privacy fieldset,.theme-choices){background:transparent!important}
+
+:root[data-theme] .ff-settings .account-card a{color:var(--workspace-ink);text-decoration:underline;text-underline-offset:3px}

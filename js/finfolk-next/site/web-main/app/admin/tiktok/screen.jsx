@@ -27,7 +27,7 @@ export default function TikTokOperator(){
   const generation=data?.connection.generation;
   function inspect(id){const expected=version.current;run(async()=>{const value=await runModel(session.client,'tiktok-operator','event',{id});if(current()&&expected===version.current)setDetail({actor,data:value});return {};});}
   return <main className="platform-status tiktok-operator">
-    <nav className="platform-topbar"><a href="/account">FinFolk / operations</a><a href="/account/tiktok">My TikTok connection ↗</a><a href="/admin/tiktok/comments">Comment operations ↗</a></nav>
+    <nav className="platform-topbar"><a href="/account">FinFolk / operations</a><a href="/account/settings/tiktok">My TikTok connection ↗</a><a href="/admin/tiktok/comments">Comment operations ↗</a></nav>
     <header className="platform-heading"><div><span className="platform-eyebrow">TIKTOK</span><h1>Messaging operations.</h1><p>Authorize FinFolk on TikTok, verify a pilot, then open public help and member linking.</p></div></header>
     <p role="status">{message||(!actor?'Sign in with your verified operator account.':!data?'Loading operator access…':'')}</p>
     {actor&&<button disabled={busy} onClick={()=>run(async()=>({}))}>Refresh</button>}

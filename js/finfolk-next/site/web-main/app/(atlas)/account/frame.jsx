@@ -25,7 +25,7 @@ import AccountFailure from './failure.jsx';
 import {accountURL,accountReturnDestination} from './routing.js';
 import {useAtlas} from '../atlas/runtime.jsx';
 import {usePublishedSites} from '../../../lib/use-published-sites.js';
-export const accountTabs=[['posts','Your posts'],['instagram','Instagram tools'],['tiktok','TikTok connection'],['profile','Profile & buddies'],['settings','Settings']];
+export const accountTabs=[['posts','Your posts'],['profile','Profile & buddies'],['settings','Settings']];
 
 export default function AccountFrame({children}){
  const directory=usePublishedSites(),sites=directory.directory?.beaches||[];

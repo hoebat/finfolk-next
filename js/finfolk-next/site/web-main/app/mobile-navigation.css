@@ -83,3 +83,10 @@ nav.ff-primary-nav.ff-mobile-destinations{display:none!important}
  .ff-floating-controls :is(.ff-fan-destinations .ff-nav-item,.ff-action-fan>.ff-fan-action),.ff-floating-controls[data-pane=primary] .ff-account-widget>:is(button,a){animation:ff-stack-enter .16s ease-out both;animation-delay:var(--fan-delay,0ms)}
  @keyframes ff-stack-enter{from{opacity:0;scale:.85}to{opacity:1;scale:1}}
 }
+
+/* Use one surface for every action and caption in the mobile menu. */
+@media(max-width:900px){
+ :root[data-theme] .ff-floating-controls{--ff-menu-surface:var(--workspace-surface);--ff-menu-ink:var(--workspace-ink)}
+ :root[data-theme] .ff-floating-controls nav[data-fan=true] :is(.ff-nav-item,.ff-fan-action,.ff-avatar-toggle,.ff-context-toggle,.ff-fan-caption,.ff-branch-caption){background:var(--ff-menu-surface)!important;color:var(--ff-menu-ink)!important}
+ :root[data-theme] .ff-floating-controls nav[data-fan=true] .ff-nav-item[aria-current=page]{border-width:2px!important}
+}
