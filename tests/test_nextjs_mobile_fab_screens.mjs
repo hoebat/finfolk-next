@@ -49,9 +49,9 @@ try{
    await expect(menu.getByRole('radio')).toHaveCount(0);await expect(menu.getByRole('link',{name:'Settings',exact:true})).toHaveCount(0);
    await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(toggle).toBeFocused();
    if(guest){await checkDirectSignIn(page,host);}else{await checkAccountLink(page,host);}
-   const context=host.getByRole('button',{name:'Open page options',exact:true});await openMenuBranch(host,'Open page options');await checkActionFan(page,host,'context','.ff-context-toggle');await menu.getByRole('button',{name:'Appearance',exact:true}).click();const group=menu.getByRole('radio',{name:'Night Swim',exact:true});await group.check();await expect(group).toBeChecked();await checkActionFan(page,host,'themes','.ff-context-toggle');await expect(page.locator('html')).toHaveAttribute('data-theme','navy');
+   const context=host.getByRole('button',{name:'Open more',exact:true});await openMenuBranch(host,'Open more');await checkActionFan(page,host,'context','.ff-context-toggle');await menu.getByRole('button',{name:'Appearance',exact:true}).click();const group=menu.getByRole('radio',{name:'Night Swim',exact:true});await group.check();await expect(group).toBeChecked();await checkActionFan(page,host,'themes','.ff-context-toggle');await expect(page.locator('html')).toHaveAttribute('data-theme','navy');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'No horizontal overflow');
-   await page.keyboard.press('Escape');await expect(menu).toBeHidden();await checkMenuFocus(host,'Open page options');
+   await page.keyboard.press('Escape');await expect(menu).toBeHidden();await checkMenuFocus(host,'Open more');
    if(['/','/map','/account/settings','/community','/admin','/navigation-fixture-not-found'].includes(path))await page.screenshot({path:resolve(out,'screen-'+(guest?'guest-':'member-')+(path==='/'?'home':path.slice(1).replaceAll('/','-'))+'.png')});
    page.off('pageerror',capture);assert.deepEqual(errors,[],path);results.push({path,guest,passed:true});
   }

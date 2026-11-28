@@ -33,16 +33,16 @@ function contextDestinations(path,flags,session){
  return {section,links:groups[section]||[]};
 }
 function ContextNavigation({session,onNavigate}){const path=usePathname(),{flags}=useFeatureFlags(),{section,links}=contextDestinations(path,flags,session);return links.length?<section className="ff-context-section"><p className="ff-menu-eyebrow">{section==='sessions'?'Sessions':section==='community'?'Community':'Explore'}</p><div className="ff-menu-actions">{links.map(([label,href])=><Link prefetch={false} key={href} href={href} onClick={onNavigate}>{label}<span aria-hidden="true">↗</span></Link>)}</div></section>:null;}
-function FanActions({actions,kind}){return <div className="ff-action-fan" role="group" aria-label={kind==='account'?'Account actions':'Page actions'}>{actions.map((action,index)=>{const props={className:'ff-fan-action',style:fanPosition(index,actions.length,kind),onClick:action.onClick},content=<><NavigationIcon name={action.icon}/><span className="ff-fan-caption">{action.label}</span></>;return action.href?<Link prefetch={false} key={action.href||action.icon} {...props} href={action.href}>{content}</Link>:<button key={action.href||action.icon} type="button" {...props} disabled={action.disabled}>{content}</button>;})}</div>;}
-function FanBack({onClick,label='Back to page options'}){return <button type="button" className="ff-fan-back" aria-label={label} onClick={onClick}><NavigationIcon name="back"/></button>;}
+function FanActions({actions,kind}){return <div className="ff-action-fan" role="group" aria-label={kind==='account'?'Account actions':'More actions'}>{actions.map((action,index)=>{const props={className:'ff-fan-action',style:fanPosition(index,actions.length,kind),onClick:action.onClick},content=<><NavigationIcon name={action.icon}/><span className="ff-fan-caption">{action.label}</span></>;return action.href?<Link prefetch={false} key={action.href||action.icon} {...props} href={action.href}>{content}</Link>:<button key={action.href||action.icon} type="button" {...props} disabled={action.disabled}>{content}</button>;})}</div>;}
+function FanBack({onClick,label='Back to more'}){return <button type="button" className="ff-fan-back" aria-label={label} onClick={onClick}><NavigationIcon name="back"/></button>;}
 export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix='local-menu'}){
  const signedIn=session.status==='ready'&&!!session.user,{member,identityId,showIdentity,restoring}=useAccountIdentity(session),floating=idPrefix==='mobile-menu';
  const path=usePathname(),[pane,setPane]=useState(null),[interactive,setInteractive]=useState(false);
  const host=useRef(null),toggle=useRef(null),opener=useRef(null),open=pane!==null;
  const {record:adminRecord}=usePageModel(session,'account','status');
  const adminAction=signedIn&&adminRecord?.data?.admin?[{label:'Superadmin',icon:'pages',href:'/admin/businesses',onClick:()=>setPane(null)}]:[];
- const contextOpen=['context','page','themes'].includes(pane),{flags}=useFeatureFlags(),{links:pageLinks}=contextDestinations(path,flags,session);
- const close=()=>setPane(null),activate=(name,event)=>{opener.current=floating?toggle.current:event.currentTarget;setPane(current=>(current===name||name==='context'&&['page','themes'].includes(current))?null:name);};
+ const contextOpen=['context','themes'].includes(pane),{flags}=useFeatureFlags(),{links:pageLinks}=contextDestinations(path,flags,session);
+ const close=()=>setPane(null),activate=(name,event)=>{opener.current=floating?toggle.current:event.currentTarget;setPane(current=>(current===name||name==='context'&&['themes'].includes(current))?null:name);};
  useEffect(()=>{setPane(null);setInteractive(true);},[path]);
  useEffect(()=>{
   if(!open)return;
@@ -55,13 +55,13 @@ export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix
   return()=>{observer.disconnect();document.removeEventListener('keydown',key,true);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('focusin',dismiss);};
  },[pane]);
  const portrait=member?<Portrait member={{...member,id:identityId,displayName:member.displayName||'Account'}}/>:<NavigationIcon name="you"/>;
- const panelId=idPrefix+'-panel',title=pane==='primary'?'Navigation':pane==='themes'?'Appearance':pane==='page'?'On this page':'Page options';
+ const panelId=idPrefix+'-panel',title=pane==='primary'?'Navigation':pane==='themes'?'Appearance':'More';
  const directSignIn=!signedIn&&!restoring,AccountTrigger=restoring?'button':Link;
  const accountControls=(<div className="ff-account-widget" aria-busy={restoring||undefined}>
    <AccountTrigger prefetch={restoring?undefined:false} type={restoring?"button":undefined} href={restoring?undefined:directSignIn?"/account":"/account/settings"} data-signin-direct={directSignIn?true:undefined} className={'ff-account-profile ff-avatar-toggle'+(signedIn?' ff-account-mobile-link':' ff-signin')} disabled={restoring?true:undefined} aria-label={directSignIn?'Sign in':restoring?'Loading account…':'Account'} aria-current={signedIn&&path.startsWith('/account/settings')?'page':undefined} aria-haspopup={directSignIn?'dialog':undefined} onClick={directSignIn?event=>{event.preventDefault();requestSignIn('/account',event.currentTarget);close();}:close} onContextMenu={directSignIn?undefined:event=>{event.preventDefault();activate('context',event);}}>
     {portrait}{floating&&<span className="ff-branch-caption">{directSignIn?'Sign in':'Account'}</span>}<span className="ff-account-copy"><strong>{directSignIn?'Sign in':accountLabel||member?.displayName||(restoring?'Loading account…':signedIn?'Your account':'Sign in')}</strong></span>
    </AccountTrigger>
-   <button type="button" className="ff-context-toggle" disabled={!interactive} aria-label={contextOpen?'Close page options':'Open page options'} aria-expanded={contextOpen} aria-controls={panelId} onClick={event=>activate('context',event)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>{floating&&<span className="ff-branch-caption">Page options</span>}</button>
+   <button type="button" className="ff-context-toggle" disabled={!interactive} aria-label={contextOpen?'Close more':'Open more'} aria-expanded={contextOpen} aria-controls={panelId} onClick={event=>activate('context',event)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>{floating&&<span className="ff-branch-caption">More</span>}</button>
   </div>);
  return <div className={'ff-utility-menu ff-navigation-controls'+(floating?' ff-floating-controls':'')+(!showIdentity?' ff-guest-account':'')+(restoring?' ff-account-restoring':'')} data-pane={pane||'closed'} ref={host}>
   {!floating&&accountControls}
@@ -69,8 +69,7 @@ export function UtilityMenu({session,accountLabel,menuPlacement='above',idPrefix
   <nav id={panelId} className={'ff-menu-panel ff-layered-menu ff-pane-'+(pane||'closed')} data-placement={menuPlacement} data-fan={floating&&open?'true':undefined} data-fan-origin={pane==='primary'?'primary':'context'} aria-label={title} hidden={!open}>
    <div className="ff-menu-heading"><span className="ff-menu-eyebrow">{title}</span><button type="button" className="ff-panel-close" aria-label="Close navigation panel" onClick={()=>{close();opener.current?.focus();}}>×</button></div>
    {floating&&<div className="ff-stack-items" hidden={pane!=='primary'}><PrimaryNavigation className="ff-mobile-destinations ff-fan-destinations" session={session} onNavigate={close} fanOut/>{accountControls}</div>}
-   {pane==='context'&&(floating?<FanActions kind="context" actions={[...adminAction,...(pageLinks.length?[{label:'This page',icon:'pages',onClick:()=>setPane('page')}]:[]),{label:'Appearance',icon:'appearance',onClick:()=>setPane('themes')}]}/>:<><ContextNavigation session={session} onNavigate={close}/>{adminAction.length>0&&<div className="ff-menu-actions"><Link prefetch={false} href="/admin/businesses" onClick={close}>Superadmin</Link></div>}<ThemeSettings compact/></>)}
-   {floating&&pane==='page'&&<><FanActions kind="context" actions={pageLinks.map(([label,href,icon])=>({label,href,icon,onClick:close}))}/><FanBack onClick={()=>setPane('context')}/></>}
+   {pane==='context'&&(floating?<FanActions kind="context" actions={[...adminAction,...pageLinks.map(([label,href,icon])=>({label,href,icon,onClick:close})),{label:'Appearance',icon:'appearance',onClick:()=>setPane('themes')}]}/>:<><ContextNavigation session={session} onNavigate={close}/>{adminAction.length>0&&<div className="ff-menu-actions"><Link prefetch={false} href="/admin/businesses" onClick={close}>Superadmin</Link></div>}<ThemeSettings compact/></>)}
    {floating&&pane==='themes'&&<><ThemeSettings compact fanOut/><FanBack onClick={()=>setPane('context')}/></>}
    {floating&&pane==='context'&&<FanBack label="Back to main menu" onClick={()=>setPane('primary')}/>}
 
