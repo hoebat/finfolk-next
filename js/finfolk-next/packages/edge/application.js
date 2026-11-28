@@ -19,7 +19,7 @@ export function createBridge(config){
     catch(error){
       worker.announce("finfolk:cache-status",{
         "mode":"unavailable",
-        "message":"Application storage unavailable. Using the online memory cache."
+        "message":"Offline storage is unavailable. You can keep using FinFolk online."
       });
     }
   }

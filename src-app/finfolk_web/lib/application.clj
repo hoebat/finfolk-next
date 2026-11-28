@@ -10,7 +10,7 @@
 (defn.js createBridge [config]
   (when (== (. config ["cacheBackend"]) "sqlite")
     (try (return (worker/createWorkerBridge config))
-         (catch error (worker/announce "finfolk:cache-status" {"mode" "unavailable" "message" "Application storage unavailable. Using the online memory cache."}))))
+         (catch error (worker/announce "finfolk:cache-status" {"mode" "unavailable" "message" "Offline storage is unavailable. You can keep using FinFolk online."}))))
   (return nil))
 (defn.js state [ctx name value write]
   (var states (. ctx ["states"])) (var model (. states (get name)))

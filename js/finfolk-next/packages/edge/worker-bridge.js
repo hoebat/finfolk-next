@@ -58,10 +58,40 @@ export function request(ctx,message,signal){
   });
 }
 
+export function memoryFallback(facade){
+  if(facade["closed"]){
+    return true;
+  }
+  if(!facade["local"]){
+    facade["snapshots"].clear();
+    facade["local"] = backbone.createBackbone(facade["actor"],function (name,values,options){
+      return facade["transport"](name,values,options);
+    });
+    announce("finfolk:cache-status",{
+      "mode":"unavailable",
+      "message":"Offline storage is unavailable. You can keep using FinFolk online."
+    });
+  }
+  for(let entry of facade["subscriptions"].values()){
+    if(!entry["localStop"]){
+      entry["localStop"] = facade["local"].subscribe(entry["name"],entry["values"],entry["callback"]);
+      if(!registry.operations[entry["name"]]["write"]){
+        facade["local"].call(entry["name"],entry["values"]).catch(function (){
+
+        });
+      }
+    }
+  };
+  return true;
+}
+
 export function markClosed(facade){
   facade["closed"] = true;
   facade["snapshots"].clear();
   for(let entry of facade["subscriptions"].values()){
+    if(entry["localStop"]){
+      entry["localStop"]();
+    }
     try{
       entry["callback"]({"status":"closed"});
     }
@@ -78,7 +108,7 @@ export function connectionReady(ctx){
     ctx["reject"] = reject;
     ctx["timer"] = setTimeout(function (){
       reject(new Error("SQLite worker startup timed out."));
-    },2000);
+    },15000);
   });
   return ready.then(async function (){
     let result = await request(ctx,{
@@ -123,8 +153,11 @@ export function reconnect(ctx,coordinator_lost){
   };
   ctx["http"].clear();
   ctx["ready"] = connectionReady(ctx);
+  ctx["ready"].catch(function (){
+
+  });
   for(let facade of ctx["scopes"].values()){
-    if(!facade["closed"]){
+    if(!facade["closed"] && !facade["local"]){
       facade["snapshots"].clear();
       facade["ready"] = ctx["ready"].then(async function (){
         await request(ctx,{"type":"attach","actor":facade["actor"]},null);
@@ -138,6 +171,8 @@ export function reconnect(ctx,coordinator_lost){
           },null);
         };
         return true;
+      }).catch(function (error){
+        return memoryFallback(facade);
       });
     }
   };
@@ -219,7 +254,7 @@ export async function receive(ctx,message){
     let controller = new AbortController();
     ctx["http"].set(message["id"],controller);
     try{
-      if(!facade || facade["closed"]){
+      if(!facade || facade["closed"] || facade["local"]){
         throw new Error("Account context closed.");
       }
       let result = await facade["transport"](
@@ -252,6 +287,9 @@ export async function receive(ctx,message){
     return;
   }
   if(!facade){
+    return;
+  }
+  if(facade["local"] && ["state","snapshot","invalidated","evicted"].includes(type)){
     return;
   }
   if((type == "uncertain") || (type == "blocked")){
@@ -349,14 +387,7 @@ export function createScope(ctx,actor,transport){
     return true;
   });
   facade["ready"] = ready.catch(function (error){
-    facade["local"] = backbone.createBackbone(actor,function (name,values,options){
-      return facade["transport"](name,values,options);
-    });
-    announce("finfolk:cache-status",{
-      "mode":"unavailable",
-      "message":"Application storage unavailable. Using the online memory cache."
-    });
-    return true;
+    return memoryFallback(facade);
   });
   let api = {
     "ready":facade["ready"],
@@ -501,15 +532,17 @@ export function createScope(ctx,actor,transport){
         values = (values || {});
         let sub = "sub-" + Math.random();
         let stopped = false;
-        let localStop = null;
-        facade["subscriptions"].set(sub,{"callback":callback,"name":name,"values":values});
+        let entry = {"callback":callback,"name":name,"values":values};
+        facade["subscriptions"].set(sub,entry);
         callback({"status":"loading"});
         facade["ready"].then(function (){
           if(stopped || facade["closed"]){
             return;
           }
           if(facade["local"]){
-            localStop = facade["local"].subscribe(name,values,callback);
+            if(!entry["localStop"]){
+              entry["localStop"] = facade["local"].subscribe(name,values,callback);
+            }
           }
           else{
             return request(ctx,{
@@ -528,8 +561,8 @@ export function createScope(ctx,actor,transport){
         return function (){
           stopped = true;
           facade["subscriptions"].delete(sub);
-          if(localStop){
-            localStop();
+          if(entry["localStop"]){
+            entry["localStop"]();
           }
           if(facade["id"] && !facade["closed"]){
             request(

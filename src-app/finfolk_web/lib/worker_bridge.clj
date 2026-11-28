@@ -28,16 +28,32 @@
     (. (. ctx ["pending"]) (set id {"message" message "resolve" (fn [v] (finish resolve v)) "reject" (fn [e] (finish reject e))}))
     (when signal (. signal (addEventListener "abort" abort {"once" true})))
     (-/post ctx (Object.assign {} message {"id" id}))))))
+;; Cache startup is optional: a failed replacement must not poison online reads.
+;; Keep the facade's write fences when switching transport ownership.
+(defn.js memoryFallback [facade]
+  (when (. facade ["closed"]) (return true))
+  (when (not (. facade ["local"]))
+    (. (. facade ["snapshots"]) (clear))
+    (:= (. facade ["local"]) (backbone/createBackbone (. facade ["actor"])
+      (fn [name values options] (return ((. facade ["transport"]) name values options)))))
+    (-/announce "finfolk:cache-status" {"mode" "unavailable" "message" "Offline storage is unavailable. You can keep using FinFolk online."}))
+  (for:iter [entry (. (. facade ["subscriptions"]) (values))]
+    (when (not (. entry ["localStop"]))
+      (:= (. entry ["localStop"]) (. (. facade ["local"]) (subscribe (. entry ["name"]) (. entry ["values"]) (. entry ["callback"]))))
+      (when (not (. registry/operations [(. entry ["name"])] ["write"]))
+        (. (. (. facade ["local"]) (call (. entry ["name"]) (. entry ["values"]))) (catch (fn []))))))
+  (return true))
 (defn.js markClosed [facade]
   (:= (. facade ["closed"]) true)
   (. (. facade ["snapshots"]) (clear))
   (for:iter [entry (. (. facade ["subscriptions"]) (values))]
+    (when (. entry ["localStop"]) ((. entry ["localStop"])))
     (try ((. entry ["callback"]) {"status" "closed"}) (catch error (console.error "Cache subscriber failed."))))
   (. (. facade ["subscriptions"]) (clear)))
 (defn.js connectionReady [ctx]
   (var ready (new Promise (fn [resolve reject]
     (:= (. ctx ["resolve"]) resolve) (:= (. ctx ["reject"]) reject)
-    (:= (. ctx ["timer"]) (setTimeout (fn [] (reject (new Error "SQLite worker startup timed out."))) 2000)))))
+    (:= (. ctx ["timer"]) (setTimeout (fn [] (reject (new Error "SQLite worker startup timed out."))) 15000)))))
   (return (. ready (then (async (fn []
     (var result (await (-/request ctx {"type" "hello" "protocol" 1 "client" (. ctx ["client"]) "environment" (. ctx ["environment"])} nil)))
     (-/announce "finfolk:cache-status" result)
@@ -58,14 +74,16 @@
   (for:iter [controller (. (. ctx ["http"]) (values))] (. controller (abort)))
   (. (. ctx ["http"]) (clear))
   (:= (. ctx ["ready"]) (-/connectionReady ctx))
+  (. (. ctx ["ready"]) (catch (fn [])))
   (for:iter [facade (. (. ctx ["scopes"]) (values))]
-    (when (not (. facade ["closed"]))
+    (when (and (not (. facade ["closed"])) (not (. facade ["local"])))
       (. (. facade ["snapshots"]) (clear))
       (:= (. facade ["ready"]) (. (. ctx ["ready"]) (then (async (fn []
         (await (-/request ctx {"type" "attach" "actor" (. facade ["actor"])} nil))
         (for:iter [[sub entry] (. facade ["subscriptions"])]
           (await (-/request ctx {"type" "subscribe" "scope" (. facade ["id"]) "name" (. entry ["name"]) "values" (. entry ["values"]) "subscription" sub} nil)))
-        (return true)))))))))
+        (return true))))
+        (catch (fn [error] (return (-/memoryFallback facade)))))))))
 (defn.js ^{:- [:async]} receive [ctx message]
   (var type (. message ["type"]))
   (when (== type "spawn")
@@ -101,7 +119,7 @@
     (var controller (new AbortController))
     (. (. ctx ["http"]) (set (. message ["id"]) controller))
     (try
-      (when (or (not facade) (. facade ["closed"])) (throw (new Error "Account context closed.")))
+      (when (or (not facade) (. facade ["closed"]) (. facade ["local"])) (throw (new Error "Account context closed.")))
       (var result (await ((. facade ["transport"]) (. message ["name"]) (. message ["values"])
         (Object.assign {} (. message ["options"]) {"signal" (. controller ["signal"])}))))
       (-/post ctx {"type" "http-result" "id" (. message ["id"]) "result" result})
@@ -111,6 +129,7 @@
       (finally (. (. ctx ["http"]) (delete (. message ["id"])))))
     (return))
   (when (not facade) (return))
+  (when (and (. facade ["local"]) (. ["state" "snapshot" "invalidated" "evicted"] (includes type))) (return))
   (when (or (== type "uncertain") (== type "blocked"))
     (. (. facade ["blocked"]) (add (. message ["domain"])))
     (when (== type "uncertain")
@@ -157,10 +176,7 @@
     (await (-/request ctx {"type" "recover" "scope" id} nil))
     (return true))))))
   (:= (. facade ["ready"]) (. ready (catch (fn [error]
-    (:= (. facade ["local"]) (backbone/createBackbone actor
-      (fn [name values options] (return ((. facade ["transport"]) name values options)))))
-    (-/announce "finfolk:cache-status" {"mode" "unavailable" "message" "Application storage unavailable. Using the online memory cache."})
-    (return true)))))
+    (return (-/memoryFallback facade))))))
   (var api
     {"actor" actor "kind" "xt.substrate+xt.db+sqlite" "ready" (. facade ["ready"])
      "supports" (fn [name] (return (not (not (. registry/operations [name])))))
@@ -209,18 +225,19 @@
        (return (. (. facade ["snapshots"]) (get (+ name ":" (backbone/stableKey (or values {})))))))
      "subscribe" (fn [name values callback]
        (:= values (or values {}))
-       (var sub (+ "sub-" (Math.random))) (var stopped false) (var localStop nil)
-       (. (. facade ["subscriptions"]) (set sub {"callback" callback "name" name "values" values}))
+       (var sub (+ "sub-" (Math.random))) (var stopped false)
+       (var entry {"callback" callback "name" name "values" values})
+       (. (. facade ["subscriptions"]) (set sub entry))
        (callback {"status" "loading"})
        (. (. facade ["ready"]) (then (fn []
          (when (or stopped (. facade ["closed"])) (return))
          (if (. facade ["local"])
-           (:= localStop (. (. facade ["local"]) (subscribe name values callback)))
+           (when (not (. entry ["localStop"])) (:= (. entry ["localStop"]) (. (. facade ["local"]) (subscribe name values callback))))
            (return (-/request ctx {"type" "subscribe" "scope" (. facade ["id"]) "name" name "values" values "subscription" sub} nil)))))
          (catch (fn [error] (when (not stopped) (callback {"status" "error" "error" error})))))
        (return (fn []
          (:= stopped true) (. (. facade ["subscriptions"]) (delete sub))
-         (when localStop (localStop))
+         (when (. entry ["localStop"]) ((. entry ["localStop"])))
          (when (and (. facade ["id"]) (not (. facade ["closed"])))
            (. (-/request ctx {"type" "unsubscribe" "scope" (. facade ["id"]) "subscription" sub} nil) (catch (fn [])))))))
      "invalidate" (async (fn [domains]
