@@ -1,5 +1,5 @@
 import assert from'node:assert/strict';import{chromium}from'@playwright/test';import{mockLogbook,logbookModule}from'./fixtures/nextjs-logbook.mjs';
-const base=process.env.NEXTJS_TEST_URL||'http://localhost:3202';assert(['localhost','127.0.0.1'].includes(new URL(base).hostname));const browser=await chromium.launch();
+const base=process.env.NEXTJS_TEST_URL||'http://localhost:3202';assert(['localhost','127.0.0.1'].includes(new URL(base).hostname)||/^[a-f0-9]{24}--finfolk[.]netlify[.]app$/.test(new URL(base).hostname));const browser=await chromium.launch();
 try{const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'}),errors=[];page.on('pageerror',e=>errors.push(e.message));await mockLogbook(page,base);await page.route('**/account-client.js',r=>r.fulfill({contentType:'text/javascript',body:logbookModule+"\napi.supports=name=>name!=='tiktokStatus';"}));
  const open=async()=>{await page.goto(base+'/logbook?section=history');await page.getByRole('heading',{name:'Imported posts',exact:true}).waitFor();};await open();
  assert.equal(await page.getByLabel('Additional information',{exact:true}).inputValue(),'Private import notes');assert.equal(await page.evaluate(()=>window.logbookCalls.some(x=>x.action==='tiktokStatus')),false);
