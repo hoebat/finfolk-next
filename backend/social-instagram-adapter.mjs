@@ -57,7 +57,7 @@ export function createSocialInstagramAdapter({runtime,appSecret,verifyToken,repl
     async send(message) {
       if(message.provider==='instagram'&&message.accountId===scope.accountId&&message.destination?.channel==='mention'&&importsEnabled){
         if(!/^\d{1,40}$/.test(message.destination.commentId||'')||!allowedImport(message.destination.mediaId,message.destination.sourceUrl)||!Number.isSafeInteger(message.deadline)||message.deadline<=Date.now()*1000)return {status:'failed'};
-        try{const result=await(await loadProvider()).request('/'+scope.accountId+'/mentions',{method:'POST',body:new URLSearchParams({comment_id:message.destination.commentId,message:message.body})});return typeof result?.id==='string'?{status:'accepted',messageId:result.id}:{status:'uncertain'};}
+        try{const result=await(await loadProvider()).request('/'+scope.accountId+'/mentions',{method:'POST',body:new URLSearchParams({comment_id:message.destination.commentId,media_id:message.destination.mediaId,message:message.body})});return typeof result?.id==='string'?{status:'accepted',messageId:result.id}:{status:'uncertain'};}
         catch(error){return {status:error.definiteRejection?'failed':'uncertain'};}
       }
       if(message.provider!=='instagram'||message.accountId!==scope.accountId||message.destination?.channel!=='message'||
