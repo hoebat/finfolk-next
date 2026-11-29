@@ -5007,12 +5007,12 @@ export function validate(schema,value,path = "input"){
   if(schema.enum && !schema.enum.includes(value)){
     throw new Error("Invalid " + path);
   }
-  if((schema.format == "uuid") && !new RegExp(
+  if((schema.type == "string") && (schema.format == "uuid") && !new RegExp(
     "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
   ).test(value)){
     throw new Error("Invalid " + path);
   }
-  if((schema.format == "date") && !new RegExp("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").test(value)){
+  if((schema.type == "string") && (schema.format == "date") && !new RegExp("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").test(value)){
     throw new Error("Invalid " + path);
   }
   if(schema.type == "array"){
