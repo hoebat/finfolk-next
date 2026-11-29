@@ -80,5 +80,5 @@ export function MobileNavigation(){const session=useSession();return <div classN
 
 export function DesktopNavigation(){
  const session=useSession(),path=usePathname(),hidden=path==='/'||path.startsWith('/account')&&session.status==='ready'&&(!session.user||session.user.recovery);
- return <aside className="sidebar app-rail profile-rail ff-desktop-navigation" hidden={hidden} aria-label="FinFolk navigation"><Link prefetch={false} className="brand profile-home" href="/" aria-label="FinFolk home"><span className="navigation-logo" aria-hidden="true"/></Link><PrimaryNavigation className="primary-nav profile-nav" session={session}/><UtilityMenu session={session} idPrefix="desktop-menu"/></aside>;
+ return <aside className="sidebar app-rail profile-rail ff-desktop-navigation" hidden={hidden} aria-label="FinFolk navigation"><div className="ff-rail-scroll"><Link prefetch={false} className="brand profile-home" href="/" aria-label="FinFolk home"><span className="navigation-logo" aria-hidden="true"/></Link><PrimaryNavigation className="primary-nav profile-nav" session={session}/></div><UtilityMenu session={session} idPrefix="desktop-menu"/></aside>;
 }

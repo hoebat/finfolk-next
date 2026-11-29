@@ -8,3 +8,8 @@
 :root[data-theme] .ff-desktop-navigation>.ff-utility-menu{margin-top:auto}
 @media(min-width:901px){:root[data-theme] body:has(.ff-desktop-navigation:not([hidden])) .ff-route-content{margin-left:200px}}
 @media(max-width:900px){:root[data-theme] .ff-desktop-navigation{display:none!important}:root[data-theme] .ff-route-content{margin-left:0}}
+
+/* Scroll long primary navigation independently of the account controls. */
+:root[data-theme] .ff-rail-scroll{display:flex;flex-direction:column;gap:28px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px}
+:root[data-theme] .ff-rail-scroll>*{flex-shrink:0}
+:root[data-theme] .ff-desktop-navigation>.ff-utility-menu{position:relative!important;inset:auto!important;flex-shrink:0}
