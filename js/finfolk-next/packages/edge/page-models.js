@@ -73,6 +73,16 @@ export var pages = {
       "removePost":{"operation":"removePost","bindings":{}}
     }
   },
+  "public-session-card":{
+    "routes":["/og/logbook"],
+    "kind":"resource",
+    "reason":"Generated public session share image; never an offline document.",
+    "area":"public",
+    "models":{
+      "session":{"operation":"publicSession","bindings":{"id":"id"}}
+    },
+    "actions":{}
+  },
   "instagram-link":{
     "routes":[],
     "area":"member",
@@ -327,6 +337,14 @@ export var pages = {
       "resolvePostReport":{"operation":"resolvePostReport","bindings":{}},
       "reviewPost":{"operation":"reviewPost","bindings":{}}
     }
+  },
+  "public-session-card-author":{
+    "routes":[],
+    "area":"public",
+    "models":{
+      "profile":{"operation":"publicProfile","bindings":{"target":"target"}}
+    },
+    "actions":{}
   },
   "atlas":{
     "routes":[],
@@ -1082,11 +1100,8 @@ export var pages = {
   "logbook-inbox":{
     "routes":[],
     "area":"member",
-    "order":["result","tiktok"],
-    "models":{
-      "result":{"operation":"mediaInbox","bindings":{}},
-      "tiktok":{"operation":"tiktokStatus","bindings":{}}
-    },
+    "order":["result"],
+    "models":{"result":{"operation":"mediaInbox","bindings":{}}},
     "actions":{
       "list":{
         "operation":"sessions",

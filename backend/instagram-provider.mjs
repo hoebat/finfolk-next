@@ -38,9 +38,9 @@ export class InstagramProvider {
         redirect: "manual",
         headers: {
           Authorization: "Bearer " + token,
-          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(body ? { "Content-Type": body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json" } : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(body ? { body: body instanceof URLSearchParams ? body : JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {

@@ -172,7 +172,7 @@
     (return (pg/jsonb-build-object "visibility" i-visibility))))
 (defn.pg ^{:- [:jsonb]} public-session-detail [:jsonb i-session]
   ;; Publication consents to attached original post links, never inbox metadata,
-  ;; provider credentials, individual dives or legacy private photo objects.
+  ;; provider credentials or legacy private photo objects.
   (let [o-links (:jsonb "[]") o-link nil]
     [:for o-link :in :select (pg/jsonb-array-elements (pg/case (== (pg/jsonb-typeof (:-> i-session "linkedMedia")) "array") (:-> i-session "linkedMedia") true (:jsonb "[]")))
      (loop []
@@ -184,7 +184,7 @@
            (:= o-links (|| o-links (pg/jsonb-build-array
              (pg/jsonb-build-object "id" (pg/coalesce (:->> o-link "id") v-url) "platform" v-platform "url" v-url
                "kind" (pg/case (or (== v-platform "tiktok") (#{"regexp_like"} v-url "/reel/")) "video" true "post"))))))))]
-    (return (|| (- i-session "dives") (pg/jsonb-build-object "photos" (:jsonb "[]") "linkedMedia" o-links)))))
+    (return (|| i-session (pg/jsonb-build-object "photos" (:jsonb "[]") "linkedMedia" o-links)))))
 (defn.pg ^{:- [:jsonb]} public-session-row [:jsonb i-row]
   (when (or [i-row :is-null] (not= (pg/coalesce (:->> (:-> i-row "detail") "visibility") "private") "public")
             (not (access/is-user-active (:uuid (:->> i-row "owner_id"))))) (return nil))

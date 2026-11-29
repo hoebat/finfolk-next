@@ -1,0 +1,21 @@
+import assert from'node:assert/strict';import{createHmac}from'node:crypto';import{createSocialInstagramAdapter}from'../backend/social-instagram-adapter.mjs';
+const records=[],requests=[],now=Date.now(),secret='fixture-secret',scope={provider:'instagram',accountId:'10',namespace:'scope'};let failRead=false,follower=true;
+const source={id:'10',mentioned_comment:{id:'20',text:'/import @finfolk.com.au',timestamp:new Date(now-1000).toISOString(),from:{id:'40',username:'chriszfree'},media:{id:'30',username:'chriszfree',media_type:'VIDEO',timestamp:'2022-01-01T00:00:00Z',permalink:'https://www.instagram.com/reel/DgFJmYGtuA2/'}}};
+const provider={request:async(path,options)=>{requests.push({path,options});if(failRead)throw Error('Provider unavailable');return options?.method==='POST'?{id:'reply'}:source;},profile:async()=>({handle:'chriszfree',follows:follower})};
+const runtime={scope,importConnection:async()=>({id:'connection',userId:'member',status:'active',identityVersion:'version',generation:1,inboxGeneration:3,senderId:'900',namespace:'scope'}),receive:async envelope=>{records.push(envelope);return {id:'receipt'};}};
+const options={runtime,appSecret:secret,verifyToken:'verify',loadProvider:async()=>provider,importsEnabled:true,importActiveSince:new Date(now-60000).toISOString(),importTestPosts:['https://www.instagram.com/p/DgFJmYGtuA2/']};
+const adapter=createSocialInstagramAdapter(options),body=JSON.stringify({object:'instagram',entry:[{id:'10',changes:[{field:'mentions',value:{comment_id:'20',media_id:'30'}},{field:'comments',value:{id:'20',media:{id:'30'}}}]}]});
+const request=(signed=true)=>new Request('https://example.test/instagram/webhook',{method:'POST',body,headers:{'x-hub-signature-256':signed?'sha256='+createHmac('sha256',secret).update(body).digest('hex'):'invalid'}});
+assert.equal((await adapter.webhook(request(false))).status,403);assert.equal(records.length,0);
+assert.equal((await adapter.webhook(request())).status,200);assert.equal(records.length,1);assert.equal(records[0].senderId,'900');assert.equal(records[0].importProof.commenterId,'40');assert.equal(records[0].importSource.postedAt,Date.parse('2022-01-01'));
+const sent=await adapter.send({provider:'instagram',accountId:'10',destination:{channel:'mention',commentId:'20',mediaId:'30',sourceUrl:source.mentioned_comment.media.permalink},body:'Added to your FinFolk inbox.',deadline:(now+60000)*1000});assert.equal(sent.status,'accepted');assert.equal(requests.at(-1).path,'/10/mentions');assert.equal(requests.at(-1).options.body.get('comment_id'),'20');
+follower=false;assert.equal((await adapter.webhook(request())).status,200);assert.equal(records.length,1,'Denied identities must be acknowledged without importing');follower=true;
+failRead=true;assert.equal((await adapter.webhook(request())).status,503,'A failed provider read must remain retryable');failRead=false;
+assert.equal((await createSocialInstagramAdapter({...options,importsEnabled:false}).webhook(request())).status,200);
+assert.equal(records.length,1,'Disabled imports must not persist work');
+assert.throws(()=>createSocialInstagramAdapter({...options,importTestPosts:[]}),/explicit import pilot/);
+console.log('INSTAGRAM_IMPORT_ADAPTER_PASS: signed ingress, canonical post allowlist, cross-channel IDs, duplicate notification collapse, retryable reads and scoped replies.');
+
+const {InstagramProvider}=await import('../backend/instagram-provider.mjs');
+const transport=new InstagramProvider({token:'fixture-only',graphVersion:'v26.0'},async(url,init)=>{assert.equal(init.headers['Content-Type'],'application/x-www-form-urlencoded');assert.equal(init.body.get('comment_id'),'20');return Response.json({id:'reply'});});
+await transport.request('/10/mentions',{method:'POST',body:new URLSearchParams({comment_id:'20',message:'Added to your FinFolk inbox.'})});

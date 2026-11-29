@@ -54,7 +54,8 @@ export function createNativeSocialWorker({openDatabase=database,fetcher=fetch,pr
         loadAccessToken:options=>socialTikTokAccessToken({authorization,...config,...options}),
         verifyIdentity:socialTikTokIdentity({authorization,...config,fetcher})}):createSocialInstagramAdapter({runtime,appSecret:env.INSTAGRAM_MESSAGING_META_APP_SECRET,
         verifyToken:env.INSTAGRAM_MESSAGING_VERIFY_TOKEN,loadProvider:socialInstagramProvider({...config,authorization,fetcher}),
-        wake});
+        importsEnabled:env.INSTAGRAM_IMPORT_ENABLED==='true',importActiveSince:env.INSTAGRAM_IMPORT_ACTIVE_SINCE,
+        importTestPosts:String(env.INSTAGRAM_IMPORT_TEST_POSTS||'').split(',').map(value=>value.trim()).filter(Boolean),wake});
       const providerAuthorization=provider==='tiktok'?createTikTokMessagingAuthorization({...config,
         appSecret:env.TIKTOK_MESSAGING_APP_SECRET,callbackURL:'https://api.finfolk.com.au'+webhookPath,
         oauthRedirectURI:redirectURI,fetcher}):createInstagramMessagingAuthorization({...config,authMethod:'instagram-facebook',
@@ -78,7 +79,7 @@ export function createNativeSocialWorker({openDatabase=database,fetcher=fetch,pr
       }
       // Bounded work per invocation; committed cursors resume on the next tick.
       for(let i=0;i<10;i++)if(!(await runtime.reconcile()).more)break;
-      for(let i=0;i<25;i++)if(!await runtime.processNext())break;
+      for(let i=0;i<25;i++)if(!await runtime.processNext(adapter))break;
       for(let i=0;i<25;i++)if(!await runtime.performNextAction(adapter))break;
       for(let i=0;i<25;i++)if(!await runtime.deliverNext(adapter))break;
       await runtime.cleanup();

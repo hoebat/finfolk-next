@@ -1,0 +1,64 @@
+import assert from'node:assert/strict';import{randomUUID,createHmac}from'node:crypto';import{readFile}from'node:fs/promises';import{connect}from'./harness.mjs';import{installEntities,user,diveSession}from'./fixtures/entities.mjs';import{createNativeRPC}from'../../backend/native-rpc.mjs';import{createSocialRuntime}from'../../backend/social-runtime.mjs';import{createSocialInstagramAdapter}from'../../backend/social-instagram-adapter.mjs';
+const db=await connect(),rpc=createNativeRPC((...args)=>db.query(...args)),actor=randomUUID(),other=randomUUID(),app=randomUUID(),inbox=randomUUID();
+try{
+ await installEntities(db);await db.query(await readFile('resources/finfolkdb/account-grants.sql','utf8'));await user(db,actor);await user(db,other);
+ const op=await rpc('new_social_operation',[actor]);await rpc('bootstrap_social_inbox',[app,inbox,actor,op]);
+ const namespace=(await rpc('ret_social_adapter_scope',[app,inbox])).namespace;const account=await rpc('insert_social_account',['instagram',namespace,'900','chriszfree','Fixture',{},op]);
+ const id=randomUUID(),audit=await rpc('create_social_audit',['SocialConnection',id,op]);
+ const connection=(await db.query('INSERT INTO finfolk."SocialConnection"(id,audit_id,user_id,account_id,status) VALUES($1,$2,$3,$4,\'active\') RETURNING *',[id,audit,actor,account])).rows[0];
+ await db.query('UPDATE finfolk."MessagingAccount" SET mode=\'pilot\',enabled_commands=\'["import"]\',pilot_sender_ids=\'["900"]\',checks=checks||\'{"authorized":true,"subscribed":true}\' WHERE id=$1',[inbox]);
+ const candidate=await rpc('ret_instagram_import_connection',[app,inbox,'40','chriszfree']);assert.equal(candidate.id,id);assert.equal(candidate.senderId,'900');
+ let proof={...candidate,userId:actor,connectionId:id,connectionGeneration:candidate.generation,dmNamespace:namespace,dmSenderId:'900',commentNamespace:'instagram-graph:17841461601419539',commenterId:'40',handle:'chriszfree',checkedAt:Date.now()};
+ const source={identityNamespace:'instagram-graph:17841461601419539',sentAt:Date.now()-1000,deadline:Date.now()+3600000,commentAuthorId:'40',commentAuthorUsername:'chriszfree',mediaOwnerUsername:'chriszfree',mediaId:'30',url:'https://www.instagram.com/reel/DgFJmYGtuA2/',kind:'reel',postedAt:Date.parse('2026-11-23T10:20:44Z'),notes:'PRIVATE_IMPORT_NOTES'};
+ const commit=async()=>{await db.query('RESET ROLE');return rpc('commit_instagram_import',[inbox,actor,proof,source,op]);};
+ assert.equal(await commit(),'Added to your FinFolk inbox.');assert.match(await commit(),/already been processed/);
+ await db.query('SET ROLE finfolk_account');let data=await rpc('ret_media_inbox',[actor]);assert.equal(data.items.length,1);assert.equal(data.items[0].notes,source.notes);const item=data.items[0].id;
+ assert.equal((await rpc('ret_media_inbox',[other])).items.length,0);
+ await assert.rejects(rpc('update_imported_media',[other,item,{notes:'intrusion'}]));
+ await rpc('update_imported_media',[actor,item,{notes:'Reviewed notes',day:'2026-11-23',locationName:'Reviewed place',beachId:null}]);
+ await commit();assert.equal((await rpc('ret_media_inbox',[actor])).items[0].notes,'Reviewed notes');
+ await db.query('RESET ROLE');
+ const publicSession=await diveSession(db,actor,null,{date:'2026-11-23',locationName:'Public place',visibility:'public'}),foreignSession=await diveSession(db,other,null,{date:'2026-11-23',locationName:'Other place',visibility:'private'});
+ await rpc('set_session_visibility',[actor,publicSession.id,'public',true]);
+ await db.query('SET ROLE finfolk_account');
+ await assert.rejects(rpc('assign_imported_media',[actor,item,foreignSession.id,randomUUID(),false]));
+ await assert.rejects(rpc('assign_imported_media',[actor,item,publicSession.id,randomUUID(),false]),/Confirm sharing/);
+ await assert.rejects(rpc('assign_imported_media',[actor,item,publicSession.id,null,true]));
+ await db.query('RESET ROLE');
+ await db.query('DELETE FROM finfolk."DiveSession" WHERE id=ANY($1::uuid[])',[[publicSession.id,foreignSession.id]]);
+ const session=await diveSession(db,actor,null,{date:'2026-11-23',locationName:'Private place',visibility:'private'}),key=randomUUID();
+ await db.query('SET ROLE finfolk_account');
+ assert.equal((await rpc('assign_imported_media',[actor,item,session.id,key,false])).id,session.id);
+ assert.equal((await rpc('assign_imported_media',[actor,item,session.id,key,false])).id,session.id);
+ const detail=(await db.query('SELECT detail FROM finfolk."DiveSession" WHERE id=$1',[session.id])).rows[0].detail;assert.equal(detail.linkedMedia.length,1);assert(!JSON.stringify(detail.linkedMedia).includes('Reviewed notes'));
+ assert.equal((await rpc('ret_media_inbox',[actor])).items.length,0);
+ await rpc('hide_imported_media',[actor,item]);await commit();assert.equal((await rpc('ret_media_inbox',[actor])).items.length,0);
+ proof={...proof,identityVersion:randomUUID(),checkedAt:Date.now()};await assert.rejects(commit());
+ await db.query(await readFile('resources/finfolkdb/social-grants.sql','utf8'));
+ await db.query('SET ROLE finfolk_social');
+ let following=true,uncertain=false;
+ const runtime=await createSocialRuntime({db,application:app,inbox,provider:'instagram',cryptoKey:new Uint8Array(32)}),sent=[];
+ const eventTime=Date.now();const meta={id:'17841461601419539',mentioned_comment:{id:'21',text:'/import @finfolk.com.au',timestamp:new Date(eventTime).toISOString(),from:{id:'40',username:'chriszfree'},media:{id:'31',username:'chriszfree',permalink:'https://www.instagram.com/reel/DfUgZ5yOR1a/',media_type:'VIDEO',timestamp:'2026-11-01T01:00:00Z',caption:'PRIVATE_CAPTION'}}};
+ const provider={profile:async()=>({handle:'chriszfree',follows:following}),request:async(path,options)=>{if(options?.method==='POST'){sent.push({path,body:options.body instanceof URLSearchParams?Object.fromEntries(options.body):options.body});return uncertain?{}:{id:'provider-reply-1'};}return meta;}};
+ const adapter=createSocialInstagramAdapter({runtime,appSecret:'fixture-secret',verifyToken:'fixture',loadProvider:async()=>provider,importsEnabled:true,importActiveSince:new Date(eventTime-60000).toISOString(),importTestPosts:['https://www.instagram.com/p/DfUgZ5yOR1a/']});
+ const raw=JSON.stringify({object:'instagram',entry:[{id:'17841461601419539',changes:[{field:'mentions',value:{comment_id:'21',media_id:'31'}}]}]});
+ const webhook=()=>new Request('https://api.example.test/instagram/webhook',{method:'POST',body:raw,headers:{'x-hub-signature-256':'sha256='+createHmac('sha256','fixture-secret').update(raw).digest('hex')}});
+ assert.equal((await adapter.webhook(webhook())).status,200);
+ // Force queue delay to prove evidence is refreshed before the transaction.
+ await db.query(`UPDATE finfolk."SocialEvent" SET payload=jsonb_set(payload,'{importProof,checkedAt}',to_jsonb((extract(epoch FROM clock_timestamp())*1000)::bigint-60000)) WHERE key='comment:21'`);
+ await runtime.processNext(adapter);await runtime.deliverNext(adapter);
+ assert.equal(sent.length,1);assert.equal(sent[0].body.message,'Added to your FinFolk inbox.');assert(!JSON.stringify(sent).includes('PRIVATE_CAPTION'));
+ assert.equal((await adapter.webhook(webhook())).status,200);await runtime.processNext(adapter);await runtime.deliverNext(adapter);assert.equal(sent.length,1);
+ // A new comment on the same post may acknowledge the existing item, but an
+ // uncertain provider result must never send that reply again.
+ const newWebhook=(commentId,mediaId)=>{const body=JSON.stringify({object:'instagram',entry:[{id:'17841461601419539',changes:[{field:'mentions',value:{comment_id:commentId,media_id:mediaId}}]}]});return new Request('https://api.example.test/instagram/webhook',{method:'POST',body,headers:{'x-hub-signature-256':'sha256='+createHmac('sha256','fixture-secret').update(body).digest('hex')}});};
+ meta.mentioned_comment.id='22';uncertain=true;
+ assert.equal((await adapter.webhook(newWebhook('22','31'))).status,200);await runtime.processNext(adapter);await runtime.deliverNext(adapter);assert.equal(sent.length,2);
+ await runtime.reconcile();await runtime.deliverNext(adapter);assert.equal(sent.length,2,'Uncertain sends must not be repeated');
+ meta.mentioned_comment.id='23';meta.mentioned_comment.media.id='32';
+ assert.equal((await adapter.webhook(newWebhook('23','32'))).status,200);following=false;
+ await runtime.processNext(adapter);await runtime.deliverNext(adapter);assert.equal(sent.length,2,'Identity revoked after ingress must not send a reply');
+ await db.query('RESET ROLE');assert(!JSON.stringify((await db.query('SELECT payload FROM finfolk.\"SocialEvent\" WHERE key=\'comment:21\'')).rows).includes('PRIVATE_CAPTION'),'Completed diagnostics must not retain captions');assert.equal((await db.query('SELECT count(*)::int n FROM finfolk."MediaImport" WHERE provider_id=$1',['31'])).rows[0].n,1);
+ assert.equal((await db.query('SELECT count(*)::int n FROM finfolk."DiveSession"')).rows[0].n,1,'Importing must not create a session');
+ console.log('INSTAGRAM_IMPORT_DB_PASS: native ownership, idempotency, private notes, edits, session assignment, hiding and connection fences.');
+}finally{await db.end();}

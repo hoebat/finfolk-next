@@ -628,7 +628,27 @@ export var operations = {
     "domain":"logbook",
     "name":"updateImportedMedia",
     "transport":"action",
-    "write":true
+    "write":true,
+    "native-rpc":"update_imported_media",
+    "request-shape":{
+      "type":"object",
+      "required":["id","values"],
+      "additionalProperties":false,
+      "properties":{
+        "id":{"type":"string","format":"uuid"},
+        "values":{
+          "type":"object",
+          "additionalProperties":false,
+          "properties":{
+            "notes":{"type":"string","maxLength":10000},
+            "locationName":{"type":"string","maxLength":160},
+            "day":{"type":"string"},
+            "beachId":{"type":["string","null"],"format":"uuid"}
+          }
+        }
+      }
+    },
+    "result-shape":{"type":"object","additionalProperties":true}
   },
   "instagramUnlink":{
     "auth":true,
@@ -1253,7 +1273,10 @@ export var operations = {
     "domain":"logbook",
     "name":"mediaInbox",
     "transport":"action",
-    "write":false
+    "write":false,
+    "native-rpc":"ret_media_inbox",
+    "request-shape":{"type":"object","properties":{},"additionalProperties":false},
+    "result-shape":{"type":"object","additionalProperties":true}
   },
   "tripDelete":{
     "auth":true,
@@ -3893,7 +3916,25 @@ export var operations = {
     "domain":"logbook",
     "name":"assignImportedMedia",
     "transport":"action",
-    "write":true
+    "write":true,
+    "native-rpc":"assign_imported_media",
+    "request-shape":{
+      "type":"object",
+      "required":["id","sessionId","key"],
+      "additionalProperties":false,
+      "properties":{
+        "id":{"type":"string","format":"uuid"},
+        "sessionId":{"type":"string","format":"uuid"},
+        "key":{"type":"string","format":"uuid"},
+        "publicConsent":{"type":"boolean"}
+      }
+    },
+    "result-shape":{
+      "type":"object",
+      "required":["id"],
+      "additionalProperties":false,
+      "properties":{"id":{"type":"string","format":"uuid"}}
+    }
   },
   "publicTrips":{
     "auth":false,
@@ -4678,7 +4719,20 @@ export var operations = {
     "domain":"logbook",
     "name":"hideImportedMedia",
     "transport":"action",
-    "write":true
+    "write":true,
+    "native-rpc":"hide_imported_media",
+    "request-shape":{
+      "type":"object",
+      "required":["id"],
+      "properties":{"id":{"type":"string","format":"uuid"}},
+      "additionalProperties":false
+    },
+    "result-shape":{
+      "type":"object",
+      "properties":{"ok":{"type":"boolean"}},
+      "required":["ok"],
+      "additionalProperties":false
+    }
   },
   "session":{
     "auth":true,

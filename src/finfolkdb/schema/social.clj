@@ -8,7 +8,7 @@
    "SocialEvent" "SocialRateLimit"])
 
 (def FUNCTIONS
-  (concat ["ret_social_page_claim_proof" "prepare_social_page_claim" "complete_social_page_claim" "activate_social_comments" "record_social_comment_acceptance" "lock_social_member" "ret_social_operator_event" "ret_social_operator_health" "record_social_acceptance" "activate_social_inbox" "scrub_social_content" "purge_social_diagnostics" "ret_social_redemption_replay" "ret_social_member_connection" "ret_social_redemption_proof" "prepare_social_redemption" "complete_social_redemption" "new_social_operation" "ret_social_adapter_scope" "social_delivery_result"
+  (concat ["ret_next_instagram_event" "process_selected_social_event" "refresh_instagram_import" "ret_instagram_import_connection" "commit_instagram_import" "ret_social_page_claim_proof" "prepare_social_page_claim" "complete_social_page_claim" "activate_social_comments" "record_social_comment_acceptance" "lock_social_member" "ret_social_operator_event" "ret_social_operator_health" "record_social_acceptance" "activate_social_inbox" "scrub_social_content" "purge_social_diagnostics" "ret_social_redemption_replay" "ret_social_member_connection" "ret_social_redemption_proof" "prepare_social_redemption" "complete_social_redemption" "new_social_operation" "ret_social_adapter_scope" "social_delivery_result"
            "record_social_delivery_audit" "social_delivery_policy_error" "claim_social_delivery"
            "confirm_social_delivery" "complete_social_delivery" "reconcile_social_work" "social_member_allowed"
            "social_rollout_error" "social_work_policy_error" "expire_social_action"]
@@ -34,7 +34,7 @@
    (str/join ","
              (map #(str "finfolk.\"" % "\"")
                   (concat TABLES
-                          ["Audit" "AuditLog" "Op" "MessagingIdentity" "MessagingConversation"
+                          ["MediaImport" "Audit" "AuditLog" "Op" "MessagingIdentity" "MessagingConversation"
                            "MessagingMessage" "MessagingReceipt" "MessagingAudit" "MessagingOutbox"
                            "MessagingAccount"])))
    " TO finfolk_social;\n"

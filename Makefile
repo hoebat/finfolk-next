@@ -24,6 +24,7 @@ test: test-generated-sql
 	node scripts/test_database.mjs --page-claim
 	node tests/test_account_presentation.mjs
 	node scripts/test_database.mjs --profile-handles
+	node scripts/test_database.mjs --instagram-import
 	node --test tests/test_page_health.mjs tests/test_mapping_data_origin.mjs
 	node --test tests/test_local_supabase.mjs
 	lein run -m finfolkdb.test --application-contracts

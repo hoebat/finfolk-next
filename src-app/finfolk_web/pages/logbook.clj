@@ -12,7 +12,11 @@
   {"upload" {"method" ["upload"]} "remove-photo" {"method" ["removePhoto"]}
    "photo" {"method" ["photo"]} "social-posts" {"method" ["instagramPosts"]}})
 (def DEFINITIONS
-  {"logbook" {"routes" ["/logbook"] "area" "mixed" "loader" "logbook"
+  {"public-session-card-author" {"routes" [] "area" "public" "models" {"profile" (seed/read-model "publicProfile" {"target" "target"})} "actions" {}}
+   "public-session-card" {"routes" ["/og/logbook"] "kind" "resource" "reason" "Generated public session share image; never an offline document." "area" "public"
+                          "models" {"session" (seed/read-model "publicSession" {"id" "id"})}
+                          "actions" {}}
+"logbook" {"routes" ["/logbook"] "area" "mixed" "loader" "logbook"
                "models" {"session" (sdk-read "session" "get" ["id"])
                          "profile" (sdk-read "profile" "profile" ["target"])
                          "ensure" (assoc-in (sdk-read "me" "ensureProfile" []) ["sdk" "optional"] true)}
@@ -26,8 +30,8 @@
                       "actions" {"save" (sdk-action "saveSession" "save" ["id" "values"])
                                  "assignImportedMedia" (seed/action "assignImportedMedia")}
                       "sdk-actions" SDK_ACTIONS}
-   "logbook-inbox" {"routes" [] "area" "member" "order" ["result" "tiktok"]
-                     "models" {"result" (seed/read-model "mediaInbox") "tiktok" (seed/read-model "tiktokStatus")}
+   "logbook-inbox" {"routes" [] "area" "member" "order" ["result"]
+                     "models" {"result" (seed/read-model "mediaInbox")}
                      "actions" (merge {"list" (sdk-action "sessions" "list" ["$values"])}
                                  (into {} (for [operation ["tiktokSync" "tiktokDisconnect" "tiktokConnect" "updateImportedMedia" "assignImportedMedia" "hideImportedMedia"]]
                                             [operation (seed/action operation)])))}

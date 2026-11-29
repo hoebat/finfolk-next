@@ -496,6 +496,31 @@ export var operations = {
     "action":"moderate",
     "actor":"server"
   },
+  "updateImportedMedia":{
+    "rpc":"update_imported_media",
+    "arguments":["$actor","id","values"],
+    "actor":"server",
+    "request":{
+      "type":"object",
+      "required":["id","values"],
+      "additionalProperties":false,
+      "properties":{
+        "id":{"type":"string","format":"uuid"},
+        "values":{
+          "type":"object",
+          "additionalProperties":false,
+          "properties":{
+            "notes":{"type":"string","maxLength":10000},
+            "locationName":{"type":"string","maxLength":160},
+            "day":{"type":"string"},
+            "beachId":{"type":["string","null"],"format":"uuid"}
+          }
+        }
+      }
+    },
+    "result":{"type":"object","additionalProperties":true},
+    "write":true
+  },
   "pageAccess":{
     "rpc":"native_directory_page_access",
     "request":{
@@ -990,6 +1015,14 @@ export var operations = {
     "not_found":"Event unavailable.",
     "action":"mine",
     "actor":"server"
+  },
+  "mediaInbox":{
+    "rpc":"ret_media_inbox",
+    "arguments":["$actor"],
+    "actor":"server",
+    "request":{"type":"object","properties":{},"additionalProperties":false},
+    "result":{"type":"object","additionalProperties":true},
+    "write":false
   },
   "removeCheckin":{
     "rpc":"remove_community_checkin",
@@ -3110,6 +3143,29 @@ export var operations = {
     },
     "write":true
   },
+  "assignImportedMedia":{
+    "rpc":"assign_imported_media",
+    "arguments":["$actor","id","sessionId","key","publicConsent"],
+    "actor":"server",
+    "request":{
+      "type":"object",
+      "required":["id","sessionId","key"],
+      "additionalProperties":false,
+      "properties":{
+        "id":{"type":"string","format":"uuid"},
+        "sessionId":{"type":"string","format":"uuid"},
+        "key":{"type":"string","format":"uuid"},
+        "publicConsent":{"type":"boolean"}
+      }
+    },
+    "result":{
+      "type":"object",
+      "required":["id"],
+      "additionalProperties":false,
+      "properties":{"id":{"type":"string","format":"uuid"}}
+    },
+    "write":true
+  },
   "publicTrips":{
     "rpc":"ret_public_trips",
     "arguments":["$values"],
@@ -3722,6 +3778,24 @@ export var operations = {
     "not_found":"Event unavailable.",
     "action":"moderate",
     "actor":"server"
+  },
+  "hideImportedMedia":{
+    "rpc":"hide_imported_media",
+    "arguments":["$actor","id"],
+    "actor":"server",
+    "request":{
+      "type":"object",
+      "required":["id"],
+      "properties":{"id":{"type":"string","format":"uuid"}},
+      "additionalProperties":false
+    },
+    "result":{
+      "type":"object",
+      "properties":{"ok":{"type":"boolean"}},
+      "required":["ok"],
+      "additionalProperties":false
+    },
+    "write":true
   },
   "session":{
     "rpc":"ret_visible_session",

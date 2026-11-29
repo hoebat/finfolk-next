@@ -144,6 +144,7 @@
                                      (pg/case (== (:->> o-claimed "channel") "message") (:jsonb "{}")
                                        true (pg/jsonb-build-object
                                              "mediaId" (:->> (:-> o-event "payload") "mediaId")
+                                             "sourceUrl" (:->> (:-> o-event "payload") "url")
                                              "commentOrigin" (:->> (:-> o-event "payload") "commentOrigin")
                                              "bodyHash" (:->> (:-> o-event "payload") "bodyHash"))))
                    "payload" (pg/jsonb-build-object "body" (:->> o-claimed "body")

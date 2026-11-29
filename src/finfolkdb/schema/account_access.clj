@@ -31,4 +31,6 @@
        "GRANT DELETE ON finfolk.\"SiteRevision\",finfolk.\"SiteImport\",finfolk.\"Rev\",finfolk.\"Audit\",finfolk.\"Activity\" TO finfolk_account;\n"
        "GRANT finfolk_directory,finfolk_site_notes TO finfolk_account;\n"
        (events/grants-sql) (delivery/grants-sql) (sites/grants-sql) (site-review/grants-sql)
+       "GRANT SELECT,UPDATE ON finfolk.\"MediaImport\" TO finfolk_account;\n"
+       "GRANT SELECT ON finfolk.\"SocialConnection\",finfolk.\"SocialAccount\" TO finfolk_account;\nGRANT SELECT(account_id,social_account_id) ON finfolk.\"MessagingIdentity\" TO finfolk_account;\nGRANT SELECT(id,provider,mode,enabled_commands) ON finfolk.\"MessagingAccount\" TO finfolk_account;\nGRANT EXECUTE ON FUNCTION finfolk_rpc.imported_media_row(jsonb) TO finfolk_account;\n"
        "-- Grant membership only to the trusted account server login.\nCOMMIT;\n" (buddies/sql)))

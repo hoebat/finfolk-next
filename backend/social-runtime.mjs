@@ -16,9 +16,21 @@ export async function createSocialRuntime({db, application, inbox, provider, cry
     [work.id, work.lease, result.status, result.messageId ?? null, result.retryAfter ?? null]);
   return {
     scope,
+    importConnection: source=>call('ret_instagram_import_connection',[application,inbox,source.commentAuthorId,source.commentAuthorUsername]),
     memberStatus: member=>call('ret_social_member_connection',[application,inbox,member]),
     receive: envelope => invoke('receive_social_event', [envelope]),
-    processNext: () => invoke('process_social_event'),
+    async processNext(adapter) {
+      if(provider==='instagram'&&adapter?.refreshImport){
+        const next=await call('ret_next_instagram_event',[application,inbox]);if(!next)return null;
+        if(next.payload?.parsed?.command==='import'){
+          const refreshed=await adapter.refreshImport(next.payload);
+          const updated=await invoke('refresh_instagram_import',[next.id,refreshed]);
+          if(!updated)return {id:next.id,status:'expired'};
+        }
+        return invoke('process_selected_social_event',[next.id]);
+      }
+      return invoke('process_social_event');
+    },
     reconcile: () => invoke('reconcile_social_work'),
     async cleanup() {
       return {content:await invoke('scrub_social_content'),diagnostics:await invoke('purge_social_diagnostics')};

@@ -13,6 +13,7 @@
              [finfolkdb.common.type-social-post :as posts]
              [finfolkdb.fn.social.social-manage :as social]
              [finfolkdb.fn.social.social-actions :as actions]
+             [finfolkdb.fn.social.social-imports :as imports]
              [finfolkdb.fn.social.social-connections :as connections]
              [finfolkdb.fn.social.social-policy :as policy]
              [finfolkdb.fn.social.social-commands :as commands]
@@ -84,7 +85,7 @@
            "message:" true
            "comment:")
          v-message))
-    (:= v-fingerprint (#{"encode"} (#{"digest"} (:text (- o-input "eventId")) "sha256") "hex"))
+    (:= v-fingerprint (#{"encode"} (#{"digest"} (:text (- o-input "eventId" "importProof" "importSource")) "sha256") "hex"))
     (let [o-existing (pg/t:get workflow/SocialEvent
                        {:where {:provider (++ v-provider domain/EnumSocialProvider)
                                 :namespace v-namespace
@@ -189,8 +190,8 @@
   [:text i-provider :text i-namespace :text i-sender :jsonb o-op]
   (return (-/reserve-social-rate i-provider i-namespace i-sender "command" 60 30 o-op)))
 
-(defn.pg process-social-event
-  [:uuid i-application :uuid i-inbox :jsonb o-op]
+(defn.pg process-selected-social-event
+  [:uuid i-application :uuid i-inbox :uuid i-selected :jsonb o-op]
   (let [o-inbox (pg/t:get messaging/MessagingAccount
                   {:where {:id i-inbox :application i-application} :for [:update]})]
     (when [o-inbox :is-null]
@@ -199,7 +200,7 @@
               (> (:bigint (:->> o-inbox "backoff_until")) (pg/time-us)))
       (return nil))
     (let [o-event (pg/t:get workflow/SocialEvent
-                    {:where {:inbox i-inbox :status "queued"}
+                    {:where {:id i-selected :inbox i-inbox :status "queued"}
                      :order-by [:time-created :id]
                      :order-sort :asc
                      :for [:update :skip-locked]})]
@@ -228,7 +229,7 @@
           (let [o-ignored (pg/t:update workflow/SocialEvent
                             {:where {:id v-event} :set {:status "completed"} :track o-op})]
             (return (pg/jsonb-build-object "id" v-event "status" "ignored"))))
-        (when (or (== v-name "claim") (== v-name "connect")
+        (when (or (== v-name "import") (== v-name "claim") (== v-name "connect")
                   (and (== v-name "status") (== v-channel "message"))
                   (== v-name "whoami")
                   (== v-name "disconnect"))
@@ -282,6 +283,10 @@
                     (do (:= v-state "limited")
                         (:= v-status "rejected")
                         (:= o-result (pg/jsonb-build-object "error" "connect_rate_limited")))
+                    (== v-name "import")
+                    (if (and [v-owner :is-not-null] (== v-channel "mention") (== (:->> o-inbox "provider") "instagram"))
+                      (:= v-reply (imports/commit-instagram-import i-inbox v-owner (:-> o-payload "importProof") (:-> o-payload "importSource") o-op))
+                      (:= v-reply "Connect Instagram in FinFolk before importing your own posts."))
                     (== v-name "disconnect")
                     (if (and [v-owner :is-not-null]
                              (connections/disconnect-social-connection
@@ -377,9 +382,16 @@
               nil)))
         (let [o-finished (pg/t:update workflow/SocialEvent
                            {:where {:id v-event}
-                            :set {:status v-status
+                            :set {:payload (- o-payload "importSource" "importProof")
+                                  :status v-status
                                   :attempts (+ (:integer (:->> o-event "attempts")) 1)}
                             :track o-op})]
           (return (pg/jsonb-build-object "id" v-event
                                          "commandId" (pg/id o-command)
                                          "status" v-status)))))))
+
+(defn.pg process-social-event [:uuid i-application :uuid i-inbox :jsonb o-op]
+ (let [box (pg/t:get messaging/MessagingAccount {:where {:id i-inbox :application i-application} :for [:update]})
+       event (pg/t:get workflow/SocialEvent {:where {:inbox i-inbox :status "queued"} :order-by [:time-created :id] :order-sort :asc :for [:update :skip-locked]})]
+  (when [event :is-null] (return nil))
+  (return (-/process-selected-social-event i-application i-inbox (pg/id event) o-op))))

@@ -30,7 +30,7 @@
                              :set {:args (:jsonb "{}") :reply nil} :track o-op})
                o-scrubbed (pg/t:update workflow/SocialEvent
                              {:where {:id (pg/id o-event)}
-                              :set {:content-cleared true :payload (|| (- (:-> o-event "payload") "body")
+                              :set {:content-cleared true :payload (|| (- (:-> o-event "payload") "body" "importSource" "importProof")
                                                  (pg/jsonb-build-object "contentCleared" true
                                                    "parsed" (- (:-> (:-> o-event "payload") "parsed") "args")))}
                               :track o-op})]

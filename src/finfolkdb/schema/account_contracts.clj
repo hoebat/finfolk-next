@@ -92,7 +92,14 @@
 (def OPERATIONS
   (merge directory/OPERATIONS events/OPERATIONS notes/OPERATIONS sites/OPERATIONS site-review/OPERATIONS
   (buddy-contracts/operations operation UUID EMPTY)
-  {"platformStatus" (assoc (operation "ret_platform_status" ["$actor" "$verified"] EMPTY PLATFORM-STATUS false) :effect "platform-status")
+  {"mediaInbox" (operation "ret_media_inbox" ["$actor"] EMPTY {:type "object" :additionalProperties true} false)
+   "updateImportedMedia" (operation "update_imported_media" ["$actor" "id" "values"]
+     {:type "object" :required ["id" "values"] :additionalProperties false :properties {:id UUID :values {:type "object" :additionalProperties false :properties {:notes {:type "string" :maxLength 10000} :locationName {:type "string" :maxLength 160} :day STRING :beachId {:type ["string" "null"] :format "uuid"}}}}} {:type "object" :additionalProperties true} true)
+   "assignImportedMedia" (operation "assign_imported_media" ["$actor" "id" "sessionId" "key" "publicConsent"]
+    {:type "object" :required ["id" "sessionId" "key"] :additionalProperties false :properties {:id UUID :sessionId UUID :key UUID :publicConsent {:type "boolean"}}}
+    {:type "object" :required ["id"] :additionalProperties false :properties {:id UUID}} true)
+   "hideImportedMedia" (operation "hide_imported_media" ["$actor" "id"] {:type "object" :required ["id"] :properties {:id UUID} :additionalProperties false} OK true)
+   "platformStatus" (assoc (operation "ret_platform_status" ["$actor" "$verified"] EMPTY PLATFORM-STATUS false) :effect "platform-status")
    "publicTrips" (assoc (operation "ret_public_trips" ["$values"]
                     {:type "object" :additionalProperties false :properties {:beachId UUID :ownerId UUID}}
                     {:type "object" :additionalProperties false :required ["trips"]

@@ -9286,6 +9286,562 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".complete_social_action(
 
 $$ LANGUAGE 'plpgsql';
 
+-- finfolkdb.common.type-media-import/MediaImport 
+CREATE TABLE IF NOT EXISTS "finfolk"."MediaImport" (
+  "id" UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  "owner_id" UUID NOT NULL REFERENCES "finfolk"."User"("id") ON DELETE CASCADE,
+  "connection_id" UUID REFERENCES "finfolk"."SocialConnection"("id"),
+  "provider_namespace" TEXT NOT NULL DEFAULT '',
+  "platform" "finfolk"."EnumSocialProvider" NOT NULL,
+  "provider_id" TEXT NOT NULL,
+  "url" TEXT NOT NULL,
+  "kind" TEXT NOT NULL DEFAULT 'post',
+  "posted_at" BIGINT,
+  "day" DATE,
+  "site_id" UUID REFERENCES "finfolk"."Site"("id"),
+  "location_name" TEXT NOT NULL DEFAULT '',
+  "candidates" JSONB NOT NULL DEFAULT '[]',
+  "notes" TEXT NOT NULL DEFAULT '',
+  "session_id" UUID REFERENCES "finfolk"."DiveSession"("id") ON DELETE SET NULL,
+  "status" "finfolk"."EnumMediaImportStatus" NOT NULL DEFAULT 'active',
+  "edited" BOOLEAN NOT NULL DEFAULT false,
+  "assignment_key" UUID,
+  "op_created" UUID,
+  "op_updated" UUID,
+  "time_created" BIGINT,
+  "time_updated" BIGINT,
+  UNIQUE ("owner_id","provider_namespace","platform","provider_id"),
+  CONSTRAINT array_candidates CHECK (jsonb_typeof("candidates") = 'array'),
+  CONSTRAINT fk_media_import_session_owner FOREIGN KEY (owner_id,session_id) REFERENCES "finfolk"."DiveSession"(owner_id,id),
+  CONSTRAINT fk_media_import_connection_owner FOREIGN KEY (owner_id,connection_id) REFERENCES "finfolk"."SocialConnection"(user_id,id)
+);
+CREATE INDEX ON "finfolk"."MediaImport" ("owner_id");
+
+-- finfolkdb.fn.user.user-media-import/imported-media-row 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".imported_media_row(
+  item JSONB
+) RETURNS JSONB AS $$
+BEGIN
+  RETURN jsonb_build_object(
+    'id',
+    item -> 'id',
+    'platform',
+    item -> 'platform',
+    'url',
+    item -> 'url',
+    'kind',
+    item -> 'kind',
+    'day',
+    item -> 'day',
+    'postedAt',
+    (item ->> 'posted_at')::BIGINT / 1000,
+    'beachId',
+    item -> 'site_id',
+    'locationName',
+    item -> 'location_name',
+    'notes',
+    item -> 'notes',
+    'candidates',
+    item -> 'candidates'
+  );
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.user.user-media-import/ret-media-inbox 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".ret_media_inbox(
+  i_actor UUID
+) RETURNS JSONB AS $$
+BEGIN
+  PERFORM "finfolk_rpc".ret_account(i_actor);
+  DECLARE
+    collecting BOOLEAN;
+    connected BOOLEAN;
+    connection JSONB;
+    connections JSONB;
+    item JSONB;
+    result JSONB;
+    rows JSONB;
+    verified BOOLEAN;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "owner_id",
+        "connection_id",
+        "provider_namespace",
+        "platform",
+        "provider_id",
+        "url",
+        "kind",
+        "posted_at",
+        "day",
+        "site_id",
+        "location_name",
+        "candidates",
+        "notes",
+        "session_id",
+        "status",
+        "edited",
+        "assignment_key",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."MediaImport"
+      WHERE "owner_id" = i_actor
+      AND "status" = ('active')::"finfolk"."EnumMediaImportStatus"
+      AND "session_id" IS NULL
+      ORDER BY "time_created","id" DESC
+      LIMIT 100)
+    SELECT jsonb_agg(j_ret) FROM j_ret INTO rows;
+    result := ('[]')::JSONB;
+    item := null;
+    WITH j_ret AS (  
+      SELECT "id","account_id","identity_version","provider_data" FROM "finfolk"."SocialConnection"
+      WHERE "user_id" = i_actor
+      AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus")
+    SELECT jsonb_agg(j_ret) FROM j_ret INTO connections;
+    connection := null;
+    connected := false;
+    collecting := false;
+    verified := false;
+    FOR connection IN SELECT jsonb_array_elements(coalesce(connections,('[]')::JSONB)) LOOP
+      DECLARE
+        box JSONB;
+        identity JSONB;
+        social_account JSONB;
+      BEGIN
+        WITH j_ret AS (  
+          SELECT "id","provider" FROM "finfolk"."SocialAccount"
+          WHERE "id" = (connection ->> 'account_id')::UUID
+          AND "provider" = ('instagram')::"finfolk"."EnumSocialProvider"
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO social_account;
+        WITH j_ret AS (  
+          SELECT "account_id" FROM "finfolk"."MessagingIdentity"
+          WHERE "social_account_id" = (connection ->> 'account_id')::UUID
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO identity;
+        WITH j_ret AS (  
+          SELECT "id","provider","mode","enabled_commands" FROM "finfolk"."MessagingAccount"
+          WHERE "id" = (identity ->> 'account_id')::UUID
+          AND "provider" = ('instagram')::"finfolk"."EnumMessagingProvider"
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+        IF social_account IS NOT NULL AND box IS NOT NULL THEN
+          connected := true;
+          collecting := (((box ->> 'mode') != 'disabled') AND jsonb_exists(box -> 'enabled_commands','import'));
+          verified := ((((connection -> 'provider_data') -> 'instagramComment') ->> 'identityVersion') = (connection ->> 'identity_version'));
+        END IF;
+      END;
+    END LOOP;
+    FOR item IN SELECT jsonb_array_elements(coalesce(rows,('[]')::JSONB)) LOOP
+      result := (result || jsonb_build_array("finfolk_rpc".imported_media_row(item)));
+    END LOOP;
+    RETURN jsonb_build_object('items',result,'limit',100,'instagram',jsonb_build_object(
+      'connected',
+      connected,
+      'collecting',
+      collecting,
+      'ownerVerified',
+      coalesce(verified,false)
+    ));
+  END;
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.user.user-media-import/update-imported-media 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".update_imported_media(
+  i_actor UUID,
+  i_item_id UUID,
+  i_values JSONB
+) RETURNS JSONB AS $$
+BEGIN
+  PERFORM "finfolk_rpc".ret_account(i_actor);
+  DECLARE
+    old JSONB;
+    op JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "owner_id",
+        "connection_id",
+        "provider_namespace",
+        "platform",
+        "provider_id",
+        "url",
+        "kind",
+        "posted_at",
+        "day",
+        "site_id",
+        "location_name",
+        "candidates",
+        "notes",
+        "session_id",
+        "status",
+        "edited",
+        "assignment_key",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."MediaImport"
+      WHERE "id" = i_item_id
+      AND "owner_id" = i_actor
+      AND "status" = ('active')::"finfolk"."EnumMediaImportStatus"
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO old;
+    op := "finfolk".op_fn('edit-media-import',i_actor,('{}')::JSONB);
+    IF old IS NULL OR old ->> 'session_id' IS NOT NULL THEN
+      RAISE EXCEPTION 'Unassigned import required';
+    END IF;
+    IF (length(coalesce(i_values ->> 'notes','')) > 10000) OR (length(coalesce(i_values ->> 'locationName','')) > 160) THEN
+      RAISE EXCEPTION 'Import details too long';
+    END IF;
+    DECLARE
+      saved JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        UPDATE "finfolk"."MediaImport" SET
+          "day" = (nullif(i_values ->> 'day',''))::DATE,
+          "site_id" = (nullif(i_values ->> 'beachId',''))::UUID,
+          "location_name" = (coalesce(i_values ->> 'locationName',''))::TEXT,
+          "notes" = (coalesce(i_values ->> 'notes',''))::TEXT,
+          "edited" = (true)::BOOLEAN,
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = i_item_id AND "owner_id" = i_actor
+        RETURNING
+          "id",
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "site_id",
+          "location_name",
+          "candidates",
+          "notes",
+          "session_id",
+          "status",
+          "edited",
+          "assignment_key",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO saved;
+      RETURN "finfolk_rpc".imported_media_row(saved);
+    END;
+  END;
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.user.user-media-import/hide-imported-media 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".hide_imported_media(
+  i_actor UUID,
+  i_item_id UUID
+) RETURNS JSONB AS $$
+BEGIN
+  PERFORM "finfolk_rpc".ret_account(i_actor);
+  DECLARE
+    old JSONB;
+    op JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "owner_id",
+        "connection_id",
+        "provider_namespace",
+        "platform",
+        "provider_id",
+        "url",
+        "kind",
+        "posted_at",
+        "day",
+        "site_id",
+        "location_name",
+        "candidates",
+        "notes",
+        "session_id",
+        "status",
+        "edited",
+        "assignment_key",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."MediaImport"
+      WHERE "id" = i_item_id AND "owner_id" = i_actor
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO old;
+    op := "finfolk".op_fn('hide-media-import',i_actor,('{}')::JSONB);
+    IF old is null  THEN
+      RAISE EXCEPTION 'Import unavailable';
+    END IF;
+    DECLARE
+      saved JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        UPDATE "finfolk"."MediaImport" SET
+          "status" = ('hidden')::"finfolk"."EnumMediaImportStatus",
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = i_item_id AND "owner_id" = i_actor
+        RETURNING
+          "id",
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "site_id",
+          "location_name",
+          "candidates",
+          "notes",
+          "session_id",
+          "status",
+          "edited",
+          "assignment_key",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO saved;
+      RETURN jsonb_build_object('ok',true);
+    END;
+  END;
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.user.user-media-import/assign-imported-media 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".assign_imported_media(
+  i_actor UUID,
+  i_item_id UUID,
+  i_session_id UUID,
+  i_assignment_key UUID,
+  i_consent BOOLEAN
+) RETURNS JSONB AS $$
+BEGIN
+  PERFORM "pg_advisory_xact_lock"("hashtextextended"((i_actor)::TEXT,0));
+  PERFORM "finfolk_rpc".ret_account(i_actor);
+  DECLARE
+    item JSONB;
+    op JSONB;
+    session JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "owner_id",
+        "connection_id",
+        "provider_namespace",
+        "platform",
+        "provider_id",
+        "url",
+        "kind",
+        "posted_at",
+        "day",
+        "site_id",
+        "location_name",
+        "candidates",
+        "notes",
+        "session_id",
+        "status",
+        "edited",
+        "assignment_key",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."MediaImport"
+      WHERE "id" = i_item_id
+      AND "owner_id" = i_actor
+      AND "status" = ('active')::"finfolk"."EnumMediaImportStatus"
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO item;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "owner_id",
+        "site_id",
+        "detail",
+        "audit_id",
+        "rev_id",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."DiveSession"
+      WHERE "id" = i_session_id AND "owner_id" = i_actor
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO session;
+    op := "finfolk".op_fn('assign-media-import',i_actor,('{}')::JSONB);
+    IF item IS NULL OR session IS NULL OR i_assignment_key IS NULL THEN
+      RAISE EXCEPTION 'Owned import and session required';
+    END IF;
+    IF item ->> 'session_id' is not null  THEN
+      IF ((item ->> 'session_id') = (i_session_id)::TEXT) AND ((item ->> 'assignment_key') = (i_assignment_key)::TEXT) THEN
+        RETURN jsonb_build_object('id',i_session_id);
+      END IF;
+      RAISE EXCEPTION 'Import is already assigned';
+    END IF;
+    IF ((session -> 'detail') ->> 'visibility') = 'public' THEN
+      DECLARE
+      member JSONB;
+    BEGIN
+      WITH j_ret AS (  
+          SELECT "email_verified" FROM "finfolk"."User"
+          WHERE "id" = i_actor AND "deleted" = false
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO member;
+        IF NOT coalesce((member ->> 'email_verified')::BOOLEAN,false) THEN
+          RAISE EXCEPTION 'Verify your email before sharing imported posts';
+        END IF;
+    END;
+    END IF;
+    IF (((session -> 'detail') ->> 'visibility') = 'public') AND NOT coalesce(i_consent,false) THEN
+      RAISE EXCEPTION 'Confirm sharing this original post link';
+    END IF;
+    DECLARE
+      assigned JSONB;
+      audit JSONB;
+      history JSONB;
+      links JSONB;
+      next_detail JSONB;
+      rev JSONB;
+      revised JSONB;
+      saved JSONB;
+      v_version INTEGER;
+    BEGIN
+      links := coalesce((session -> 'detail') -> 'linkedMedia',('[]')::JSONB);
+      next_detail := ((session -> 'detail') || jsonb_build_object('linkedMedia',links || jsonb_build_array(jsonb_build_object(
+        'id',
+        item -> 'id',
+        'platform',
+        item -> 'platform',
+        'url',
+        item -> 'url',
+        'kind',
+        item -> 'kind'
+      ))));
+      WITH j_ret AS (  
+        UPDATE "finfolk"."DiveSession" SET
+          "detail" = "finfolk".as_jsonb((next_detail)::JSONB),
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = i_session_id AND "owner_id" = i_actor
+        RETURNING
+          "id",
+          "owner_id",
+          "site_id",
+          "audit_id",
+          "rev_id",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO saved;
+      WITH j_ret AS (  
+        SELECT "id","class_ref","index","current","op_created","time_created" FROM "finfolk"."Rev"
+        WHERE "id" = (session ->> 'rev_id')::UUID
+        LIMIT 1)
+      SELECT to_jsonb(j_ret) FROM j_ret INTO rev;
+      v_version := ((rev ->> 'index')::INT + 1);
+      WITH j_ret AS (  
+        UPDATE "finfolk"."Rev" SET
+          "index" = (v_version)::INTEGER,
+          "current" = (next_detail)::JSONB
+        WHERE "id" = (session ->> 'rev_id')::UUID
+        RETURNING "id","class_ref","index","current","op_created","time_created")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO revised;
+      WITH j_ret AS (  
+        INSERT INTO "finfolk"."RevLog" (
+          "class_table",
+          "class_context",
+          "rev_id",
+          "version",
+          "deltas",
+          "op_created",
+          "time_created"
+        ) VALUES (
+          ('DiveSession')::"finfolk"."EnumClassType",
+          ('Global')::"finfolk"."EnumClassType",
+          (session ->> 'rev_id')::UUID,
+          (v_version)::INTEGER,
+          (next_detail)::JSONB,
+          (op ->> 'id')::UUID,
+          (op ->> 'time')::BIGINT
+        ) RETURNING "id","rev_id","version","deltas","op_created","time_created")
+      SELECT to_jsonb(j_ret) FROM j_ret INTO history;
+      WITH j_ret AS (  
+        INSERT INTO "finfolk"."AuditLog" (
+          "class_table",
+          "class_context",
+          "audit_id",
+          "entry",
+          "op_created",
+          "time_created"
+        ) VALUES (
+          ('DiveSession')::"finfolk"."EnumClassType",
+          ('Global')::"finfolk"."EnumClassType",
+          (session ->> 'audit_id')::UUID,
+          "finfolk".as_jsonb((jsonb_build_object('event','assign-import'))::JSONB),
+          (op ->> 'id')::UUID,
+          (op ->> 'time')::BIGINT
+        ) RETURNING "id","audit_id","op_created","time_created")
+      SELECT to_jsonb(j_ret) FROM j_ret INTO audit;
+      WITH j_ret AS (  
+        UPDATE "finfolk"."MediaImport" SET
+          "session_id" = (i_session_id)::UUID,
+          "assignment_key" = (i_assignment_key)::UUID,
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = i_item_id AND "owner_id" = i_actor
+        RETURNING
+          "id",
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "site_id",
+          "location_name",
+          "candidates",
+          "notes",
+          "session_id",
+          "status",
+          "edited",
+          "assignment_key",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO assigned;
+      RETURN jsonb_build_object('id',i_session_id);
+    END;
+  END;
+END;
+$$ LANGUAGE 'plpgsql';
+
 -- finfolkdb.fn.site.site-review/native-site-review-mine 
 CREATE OR REPLACE FUNCTION "finfolk_rpc".native_site_review_mine(
   i_user UUID,
@@ -9532,6 +10088,950 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".ret_directory_public(
       'reviewedAt',
       (o_listing ->> 'reviewed_at')::NUMERIC / 1000
     );
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-policy/social-member-allowed 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".social_member_allowed(
+  o_inbox JSONB,
+  i_user UUID
+) RETURNS BOOLEAN AS $$
+BEGIN
+  IF NOT "finfolk".is_user_active(i_user) THEN
+    RETURN false;
+  END IF;
+  IF (o_inbox ->> 'provider') != 'mock' THEN
+    DECLARE
+    v_verified BOOLEAN;
+  BEGIN
+    SELECT exists(SELECT 1 FROM "finfolk"."User"
+      WHERE "id" = i_user AND "deleted" = false AND "email_verified" = true) INTO v_verified;
+      IF NOT v_verified THEN
+        RETURN false;
+      END IF;
+  END;
+  END IF;
+  DECLARE
+    o_operated JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "user_id",
+        "account_id",
+        "status",
+        "identity_version",
+        "generation",
+        "credential_ciphertext",
+        "access_expires_at",
+        "refresh_expires_at",
+        "credential_lease",
+        "lease_until",
+        "share_posts",
+        "public_points",
+        "capabilities",
+        "granted_scopes",
+        "cursor",
+        "last_success",
+        "next_at",
+        "failures",
+        "provider_data",
+        "audit_id",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialConnection"
+      WHERE "account_id" = (o_inbox ->> 'social_account_id')::UUID
+      AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO o_operated;
+    RETURN NOT "finfolk".is_user_blocked(i_user,(o_operated ->> 'user_id')::UUID);
+  END;
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-policy/social-rollout-error 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".social_rollout_error(
+  o_inbox JSONB,
+  o_event JSONB
+) RETURNS TEXT AS $$
+BEGIN
+  IF o_event IS NULL OR ((o_event ->> 'generation')::INTEGER != (o_inbox ->> 'generation')::INTEGER) THEN
+    RETURN 'generation_changed';
+  END IF;
+  IF (o_event ->> 'deadline')::BIGINT <= (1000000 * extract(epoch FROM now()))::BIGINT THEN
+    RETURN 'deadline_expired';
+  END IF;
+  DECLARE
+    v_started BIGINT;
+  BEGIN
+    v_started := (((o_inbox -> 'checks') -> 'socialActivation') ->> 'activatedAt')::BIGINT;
+    IF v_started IS NOT NULL AND ((o_event ->> 'sent_at')::BIGINT < (v_started - 1000000)) THEN
+      RETURN 'predates_rollout';
+    END IF;
+  END;
+  IF ((o_inbox ->> 'mode') = 'pilot') AND NOT jsonb_exists(
+    o_inbox -> 'pilot_sender_ids',
+    (o_event -> 'payload') ->> 'senderId'
+  ) THEN
+    RETURN 'audience_changed';
+  END IF;
+  RETURN null;
+END;
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-policy/social-work-policy-error 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".social_work_policy_error(
+  o_inbox JSONB,
+  o_event JSONB,
+  o_command JSONB
+) RETURNS TEXT AS $$
+
+  DECLARE
+    v_name TEXT;
+  BEGIN
+    v_name := coalesce(
+      o_command ->> 'command',
+      ((o_event -> 'payload') -> 'parsed') ->> 'command'
+    );
+    DECLARE
+      v_rollout TEXT;
+    BEGIN
+      v_rollout := "finfolk_rpc".social_rollout_error(o_inbox,o_event);
+      IF v_rollout is not null  THEN
+        RETURN v_rollout;
+      END IF;
+    END;
+    IF (v_name != 'none') AND NOT jsonb_exists(o_inbox -> 'enabled_commands',v_name) THEN
+      RETURN 'command_disabled';
+    END IF;
+    IF (v_name = 'whoami') AND ((o_inbox ->> 'provider') != 'mock') THEN
+      RETURN 'mock_only';
+    END IF;
+    IF ((o_event ->> 'channel') = 'message') AND ((v_name = 'claim') OR (v_name = 'connect') OR (v_name = 'status') OR (v_name = 'whoami')) THEN
+      DECLARE
+      o_account JSONB;
+    BEGIN
+      WITH j_ret AS (  
+          SELECT
+            "id",
+            "provider",
+            "namespace",
+            "external_id",
+            "handle",
+            "display_name",
+            "generation",
+            "provider_data",
+            "audit_id",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated"
+          FROM "finfolk"."SocialAccount"
+          WHERE "id" = (o_event ->> 'account_id')::UUID
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO o_account;
+        IF (o_event ->> 'account_generation')::INTEGER != (o_account ->> 'generation')::INTEGER THEN
+          RETURN 'identity_changed';
+        END IF;
+    END;
+    END IF;
+    IF o_command ->> 'owner_id' IS NOT NULL AND ((v_name = 'status') OR (v_name = 'whoami')) THEN
+      DECLARE
+      o_connection JSONB;
+    BEGIN
+      WITH j_ret AS (  
+          SELECT
+            "id",
+            "user_id",
+            "account_id",
+            "status",
+            "identity_version",
+            "generation",
+            "credential_ciphertext",
+            "access_expires_at",
+            "refresh_expires_at",
+            "credential_lease",
+            "lease_until",
+            "share_posts",
+            "public_points",
+            "capabilities",
+            "granted_scopes",
+            "cursor",
+            "last_success",
+            "next_at",
+            "failures",
+            "provider_data",
+            "audit_id",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated"
+          FROM "finfolk"."SocialConnection"
+          WHERE "id" = (o_command ->> 'connection_id')::UUID
+          AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
+          LIMIT 1
+          FOR SHARE)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO o_connection;
+        IF o_connection IS NULL OR o_command ->> 'identity_version' IS NULL OR ((o_connection ->> 'account_id')::UUID != (o_event ->> 'account_id')::UUID) OR ((o_connection ->> 'user_id')::UUID != (o_command ->> 'owner_id')::UUID) OR ((o_connection ->> 'identity_version')::UUID != (o_command ->> 'identity_version')::UUID) OR NOT "finfolk_rpc".social_member_allowed(o_inbox,(o_command ->> 'owner_id')::UUID) THEN
+          RETURN 'member_restricted';
+        END IF;
+    END;
+    END IF;
+    IF (o_command -> 'result') ->> 'postId' is not null  THEN
+      DECLARE
+      o_post JSONB;
+        o_viewer JSONB;
+    BEGIN
+      WITH j_ret AS (  
+          SELECT
+            "id",
+            "owner_id",
+            "site_id",
+            "url",
+            "platform",
+            "creator_handle",
+            "status",
+            "public_consent",
+            "rejection_reason",
+            "reviewed_by_id",
+            "reviewed_at",
+            "audit_id",
+            "rev_id",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated"
+          FROM "finfolk"."SocialPost"
+          WHERE "id" = ((o_command -> 'result') ->> 'postId')::UUID
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO o_post;
+        WITH j_ret AS (  
+          SELECT
+            "id",
+            "user_id",
+            "account_id",
+            "status",
+            "identity_version",
+            "generation",
+            "credential_ciphertext",
+            "access_expires_at",
+            "refresh_expires_at",
+            "credential_lease",
+            "lease_until",
+            "share_posts",
+            "public_points",
+            "capabilities",
+            "granted_scopes",
+            "cursor",
+            "last_success",
+            "next_at",
+            "failures",
+            "provider_data",
+            "audit_id",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated"
+          FROM "finfolk"."SocialConnection"
+          WHERE "account_id" = (o_event ->> 'account_id')::UUID
+          AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO o_viewer;
+        IF o_post IS NULL OR ((o_post ->> 'status') != 'approved') OR NOT (o_post ->> 'public_consent')::BOOLEAN OR ((o_post ->> 'url') != (o_command ->> 'source_url')) OR NOT "finfolk".is_user_active((o_post ->> 'owner_id')::UUID) OR "finfolk".is_user_blocked((o_viewer ->> 'user_id')::UUID,(o_post ->> 'owner_id')::UUID) THEN
+          RETURN 'publication_withdrawn';
+        END IF;
+    END;
+    END IF;
+    RETURN null;
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-imports/ret-instagram-import-connection 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".ret_instagram_import_connection(
+  i_application UUID,
+  i_inbox UUID,
+  i_commenter TEXT,
+  i_handle TEXT
+) RETURNS JSONB AS $$
+
+  DECLARE
+    box JSONB;
+    result JSONB;
+    row JSONB;
+    rows JSONB;
+    v_namespace TEXT;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "social_account_id",
+        "key",
+        "application_id",
+        "provider",
+        "account_id",
+        "username",
+        "credential_ciphertext",
+        "token_expires_at",
+        "credential_lease",
+        "credential_lease_until",
+        "mode",
+        "enabled_commands",
+        "pilot_sender_ids",
+        "generation",
+        "checks",
+        "last_webhook_at",
+        "last_command_at",
+        "last_reply_at",
+        "time_updated",
+        "backoff_until",
+        "action_checkpoint",
+        "delivery_checkpoint",
+        "event_checkpoint",
+        "proof_checkpoint",
+        "provider_scope"
+      FROM "finfolk"."MessagingAccount"
+      WHERE "id" = i_inbox
+      AND "application_id" = i_application
+      AND "provider" = ('instagram')::"finfolk"."EnumMessagingProvider"
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+    v_namespace := (jsonb_build_array('instagram',i_application,i_inbox))::TEXT;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "user_id",
+        "account_id",
+        "status",
+        "identity_version",
+        "generation",
+        "credential_ciphertext",
+        "access_expires_at",
+        "refresh_expires_at",
+        "credential_lease",
+        "lease_until",
+        "share_posts",
+        "public_points",
+        "capabilities",
+        "granted_scopes",
+        "cursor",
+        "last_success",
+        "next_at",
+        "failures",
+        "provider_data",
+        "audit_id",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialConnection"
+      WHERE "status" = ('active')::"finfolk"."EnumSocialConnectionStatus")
+    SELECT jsonb_agg(j_ret) FROM j_ret INTO rows;
+    row := null;
+    result := null;
+    IF box is null  THEN
+      RETURN null;
+    END IF;
+    FOR row IN SELECT jsonb_array_elements(coalesce(rows,('[]')::JSONB)) LOOP
+      DECLARE
+        account JSONB;
+        binding JSONB;
+      BEGIN
+        WITH j_ret AS (  
+          SELECT
+            "id",
+            "provider",
+            "namespace",
+            "external_id",
+            "handle",
+            "display_name",
+            "generation",
+            "provider_data",
+            "audit_id",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated"
+          FROM "finfolk"."SocialAccount"
+          WHERE "id" = (row ->> 'account_id')::UUID
+          AND "provider" = ('instagram')::"finfolk"."EnumSocialProvider"
+          AND "namespace" = v_namespace
+          LIMIT 1)
+        SELECT to_jsonb(j_ret) FROM j_ret INTO account;
+        binding := ((row -> 'provider_data') -> 'instagramComment');
+        IF account IS NOT NULL AND "finfolk_rpc".social_member_allowed(box,(row ->> 'user_id')::UUID) AND ((lower(account ->> 'handle') = lower(i_handle)) OR (((binding ->> 'commenterId') = i_commenter) AND ((binding ->> 'namespace') = v_namespace))) THEN
+          IF result is not null  THEN
+            RETURN null;
+          END IF;
+          result := jsonb_build_object(
+            'id',
+            row -> 'id',
+            'userId',
+            row -> 'user_id',
+            'status',
+            'active',
+            'identityVersion',
+            row -> 'identity_version',
+            'generation',
+            row -> 'generation',
+            'inboxGeneration',
+            box -> 'generation',
+            'senderId',
+            account -> 'external_id',
+            'namespace',
+            v_namespace
+          );
+        END IF;
+      END;
+    END LOOP;
+    RETURN result;
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-imports/commit-instagram-import 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".commit_instagram_import(
+  i_inbox UUID,
+  i_actor UUID,
+  i_proof JSONB,
+  i_source JSONB,
+  op JSONB
+) RETURNS TEXT AS $$
+
+  DECLARE
+    box JSONB;
+    connection JSONB;
+    now BIGINT;
+    v_namespace TEXT;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "user_id",
+        "account_id",
+        "status",
+        "identity_version",
+        "generation",
+        "credential_ciphertext",
+        "access_expires_at",
+        "refresh_expires_at",
+        "credential_lease",
+        "lease_until",
+        "share_posts",
+        "public_points",
+        "capabilities",
+        "granted_scopes",
+        "cursor",
+        "last_success",
+        "next_at",
+        "failures",
+        "provider_data",
+        "audit_id",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialConnection"
+      WHERE "id" = (i_proof ->> 'connectionId')::UUID
+      AND "user_id" = i_actor
+      AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO connection;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "social_account_id",
+        "key",
+        "application_id",
+        "provider",
+        "account_id",
+        "username",
+        "credential_ciphertext",
+        "token_expires_at",
+        "credential_lease",
+        "credential_lease_until",
+        "mode",
+        "enabled_commands",
+        "pilot_sender_ids",
+        "generation",
+        "checks",
+        "last_webhook_at",
+        "last_command_at",
+        "last_reply_at",
+        "time_updated",
+        "backoff_until",
+        "action_checkpoint",
+        "delivery_checkpoint",
+        "event_checkpoint",
+        "proof_checkpoint",
+        "provider_scope"
+      FROM "finfolk"."MessagingAccount"
+      WHERE "id" = i_inbox
+      AND "provider" = ('instagram')::"finfolk"."EnumMessagingProvider"
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+    now := (1000000 * extract(epoch FROM now()))::BIGINT;
+    v_namespace := (i_proof ->> 'dmNamespace');
+    DECLARE
+      v_key TEXT;
+    BEGIN
+      v_key := '';
+      FOR v_key IN SELECT jsonb_array_elements_text(
+        ('["connectionId","identityVersion","connectionGeneration","inboxGeneration","checkedAt","commenterId","handle","dmSenderId","dmNamespace","commentNamespace"]')::JSONB
+      ) LOOP
+        IF NOT jsonb_exists(i_proof,v_key) OR ((i_proof -> v_key) = ('null')::JSONB) THEN
+          RAISE EXCEPTION 'Incomplete import identity evidence';
+        END IF;
+      END LOOP;
+    END;
+    DECLARE
+      v_key TEXT;
+    BEGIN
+      v_key := '';
+      FOR v_key IN SELECT jsonb_array_elements_text(
+        ('["identityNamespace","sentAt","deadline","commentAuthorId","commentAuthorUsername","mediaOwnerUsername","mediaId","url","kind"]')::JSONB
+      ) LOOP
+        IF NOT jsonb_exists(i_source,v_key) OR ((i_source -> v_key) = ('null')::JSONB) THEN
+          RAISE EXCEPTION 'Incomplete Instagram source';
+        END IF;
+      END LOOP;
+    END;
+    IF NOT coalesce("regexp_like"(i_source ->> 'mediaId','^[0-9]{1,40}$'),false) OR NOT coalesce("regexp_like"(
+      i_source ->> 'url',
+      '^https://www[.]instagram[.]com/(p|reel)/[A-Za-z0-9_-]+/$'
+    ),false) OR (length(coalesce(i_source ->> 'notes','')) > 10000) THEN
+      RAISE EXCEPTION 'Invalid Instagram source';
+    END IF;
+    IF connection IS NULL OR box IS NULL OR ((box ->> 'mode') = 'disabled') OR NOT jsonb_exists(box -> 'enabled_commands','import') OR (((box ->> 'mode') = 'pilot') AND NOT jsonb_exists(box -> 'pilot_sender_ids',i_proof ->> 'dmSenderId')) OR (v_namespace != (jsonb_build_array('instagram',box ->> 'application_id',(i_inbox)::TEXT))::TEXT) OR ((i_source ->> 'identityNamespace') != "concat"('instagram-graph:',box ->> 'account_id')) OR ((i_proof ->> 'commentNamespace') != (i_source ->> 'identityNamespace')) OR (((i_source ->> 'deadline')::BIGINT * 1000) <= now) OR (((box -> 'checks') -> 'socialActivation') ->> 'activatedAt' IS NOT NULL AND (((i_source ->> 'sentAt')::BIGINT * 1000) < ((((box -> 'checks') -> 'socialActivation') ->> 'activatedAt')::BIGINT - 1000000))) OR NOT "finfolk_rpc".social_member_allowed(box,i_actor) OR ((connection ->> 'identity_version') != (i_proof ->> 'identityVersion')) OR ((connection ->> 'generation')::INTEGER != (i_proof ->> 'connectionGeneration')::INTEGER) OR ((box ->> 'generation')::INTEGER != (i_proof ->> 'inboxGeneration')::INTEGER) OR ((now - ((i_proof ->> 'checkedAt')::BIGINT * 1000)) > 30000000) OR (((i_proof ->> 'checkedAt')::BIGINT * 1000) > (now + 1000000)) OR ((i_source ->> 'commentAuthorId') != (i_proof ->> 'commenterId')) OR ((i_source ->> 'commentAuthorUsername') != (i_proof ->> 'handle')) OR ((i_source ->> 'mediaOwnerUsername') != (i_proof ->> 'handle')) THEN
+      RAISE EXCEPTION 'Instagram import identity changed';
+    END IF;
+    DECLARE
+      account JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        SELECT
+          "id",
+          "provider",
+          "namespace",
+          "external_id",
+          "handle",
+          "display_name",
+          "generation",
+          "provider_data",
+          "audit_id",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated"
+        FROM "finfolk"."SocialAccount"
+        WHERE "id" = (connection ->> 'account_id')::UUID
+        AND "namespace" = v_namespace
+        AND "external_id" = i_proof ->> 'dmSenderId'
+        AND "provider" = ('instagram')::"finfolk"."EnumSocialProvider"
+        LIMIT 1)
+      SELECT to_jsonb(j_ret) FROM j_ret INTO account;
+      IF account is null  THEN
+        RAISE EXCEPTION 'Instagram import connection changed';
+      END IF;
+    END;
+    PERFORM "pg_advisory_xact_lock"("hashtextextended"(
+      "concat"((i_actor)::TEXT,':instagram:',i_source ->> 'mediaId'),
+      0
+    ));
+    DECLARE
+      old JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        SELECT
+          "id",
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "site_id",
+          "location_name",
+          "candidates",
+          "notes",
+          "session_id",
+          "status",
+          "edited",
+          "assignment_key",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated"
+        FROM "finfolk"."MediaImport"
+        WHERE "owner_id" = i_actor
+        AND "platform" = ('instagram')::"finfolk"."EnumSocialProvider"
+        AND "provider_namespace" = v_namespace
+        AND "provider_id" = i_source ->> 'mediaId'
+        LIMIT 1)
+      SELECT to_jsonb(j_ret) FROM j_ret INTO old;
+      IF old is not null  THEN
+        RETURN 'This post has already been processed. Check your FinFolk inbox.';
+      END IF;
+    END;
+    DECLARE
+      bound JSONB;
+      item JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        INSERT INTO "finfolk"."MediaImport" (
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "notes",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated"
+        ) VALUES (
+          (i_actor)::UUID,
+          ((connection ->> 'id')::UUID)::UUID,
+          (v_namespace)::TEXT,
+          ('instagram')::"finfolk"."EnumSocialProvider",
+          (i_source ->> 'mediaId')::TEXT,
+          (i_source ->> 'url')::TEXT,
+          (i_source ->> 'kind')::TEXT,
+          ((i_source ->> 'postedAt')::BIGINT * 1000)::BIGINT,
+          ("timezone"(
+          'UTC',
+          "to_timestamp"((i_source ->> 'postedAt')::NUMERIC / 1000)
+        ))::DATE,
+          (coalesce(i_source ->> 'notes',''))::TEXT,
+          (op ->> 'id')::UUID,
+          (op ->> 'id')::UUID,
+          (op ->> 'time')::BIGINT,
+          (op ->> 'time')::BIGINT
+        ) RETURNING
+          "id",
+          "owner_id",
+          "connection_id",
+          "provider_namespace",
+          "platform",
+          "provider_id",
+          "url",
+          "kind",
+          "posted_at",
+          "day",
+          "site_id",
+          "location_name",
+          "candidates",
+          "notes",
+          "session_id",
+          "status",
+          "edited",
+          "assignment_key",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT to_jsonb(j_ret) FROM j_ret INTO item;
+      WITH j_ret AS (  
+        UPDATE "finfolk"."SocialConnection" SET
+          "provider_data" = ((connection -> 'provider_data') || jsonb_build_object('instagramComment',jsonb_build_object(
+          'commenterId',
+          i_proof ->> 'commenterId',
+          'namespace',
+          v_namespace,
+          'identityVersion',
+          i_proof ->> 'identityVersion'
+        )))::JSONB,
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = (connection ->> 'id')::UUID
+        RETURNING
+          "id",
+          "user_id",
+          "account_id",
+          "status",
+          "identity_version",
+          "generation",
+          "credential_ciphertext",
+          "access_expires_at",
+          "refresh_expires_at",
+          "credential_lease",
+          "lease_until",
+          "share_posts",
+          "public_points",
+          "capabilities",
+          "granted_scopes",
+          "cursor",
+          "last_success",
+          "next_at",
+          "failures",
+          "provider_data",
+          "audit_id",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO bound;
+      RETURN 'Added to your FinFolk inbox.';
+    END;
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-imports/ret-next-instagram-event 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".ret_next_instagram_event(
+  i_application UUID,
+  i_inbox UUID
+) RETURNS JSONB AS $$
+
+  DECLARE
+    box JSONB;
+    event JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "social_account_id",
+        "key",
+        "application_id",
+        "provider",
+        "account_id",
+        "username",
+        "credential_ciphertext",
+        "token_expires_at",
+        "credential_lease",
+        "credential_lease_until",
+        "mode",
+        "enabled_commands",
+        "pilot_sender_ids",
+        "generation",
+        "checks",
+        "last_webhook_at",
+        "last_command_at",
+        "last_reply_at",
+        "time_updated",
+        "backoff_until",
+        "action_checkpoint",
+        "delivery_checkpoint",
+        "event_checkpoint",
+        "proof_checkpoint",
+        "provider_scope"
+      FROM "finfolk"."MessagingAccount"
+      WHERE "id" = i_inbox
+      AND "application_id" = i_application
+      AND "provider" = ('instagram')::"finfolk"."EnumMessagingProvider"
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "provider",
+        "namespace",
+        "key",
+        "account_id",
+        "inbox_id",
+        "message_id",
+        "channel",
+        "generation",
+        "account_generation",
+        "content_cleared",
+        "fingerprint",
+        "sent_at",
+        "deadline",
+        "payload",
+        "status",
+        "attempts",
+        "error",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialEvent"
+      WHERE "inbox_id" = i_inbox AND "status" = 'queued'
+      ORDER BY "time_created","id" ASC
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO event;
+    IF box IS NULL OR event IS NULL THEN
+      RETURN null;
+    END IF;
+    RETURN jsonb_build_object('id',event -> 'id','payload',event -> 'payload');
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-imports/refresh-instagram-import 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".refresh_instagram_import(
+  i_application UUID,
+  i_inbox UUID,
+  i_event_id UUID,
+  i_envelope JSONB,
+  op JSONB
+) RETURNS BOOLEAN AS $$
+
+  DECLARE
+    box JSONB;
+    event JSONB;
+    o_payload JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "social_account_id",
+        "key",
+        "application_id",
+        "provider",
+        "account_id",
+        "username",
+        "credential_ciphertext",
+        "token_expires_at",
+        "credential_lease",
+        "credential_lease_until",
+        "mode",
+        "enabled_commands",
+        "pilot_sender_ids",
+        "generation",
+        "checks",
+        "last_webhook_at",
+        "last_command_at",
+        "last_reply_at",
+        "time_updated",
+        "backoff_until",
+        "action_checkpoint",
+        "delivery_checkpoint",
+        "event_checkpoint",
+        "proof_checkpoint",
+        "provider_scope"
+      FROM "finfolk"."MessagingAccount"
+      WHERE "id" = i_inbox
+      AND "application_id" = i_application
+      AND "provider" = ('instagram')::"finfolk"."EnumMessagingProvider"
+      LIMIT 1)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "provider",
+        "namespace",
+        "key",
+        "account_id",
+        "inbox_id",
+        "message_id",
+        "channel",
+        "generation",
+        "account_generation",
+        "content_cleared",
+        "fingerprint",
+        "sent_at",
+        "deadline",
+        "payload",
+        "status",
+        "attempts",
+        "error",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialEvent"
+      WHERE "id" = i_event_id AND "inbox_id" = i_inbox AND "status" = 'queued'
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO event;
+    o_payload := (event -> 'payload');
+    IF box IS NULL OR event IS NULL THEN
+      RETURN false;
+    END IF;
+    IF i_envelope is null  THEN
+      DECLARE
+      expired JSONB;
+    BEGIN
+      WITH j_ret AS (  
+          UPDATE "finfolk"."SocialEvent" SET
+            "payload" = (o_payload - 'importSource' - 'importProof')::JSONB,
+            "status" = ('expired')::TEXT,
+            "error" = ('import_identity_unavailable')::TEXT,
+            "op_updated" = (op ->> 'id')::UUID,
+            "time_updated" = (op ->> 'time')::BIGINT
+          WHERE "id" = i_event_id
+          RETURNING
+            "id",
+            "provider",
+            "namespace",
+            "key",
+            "account_id",
+            "inbox_id",
+            "message_id",
+            "channel",
+            "generation",
+            "account_generation",
+            "content_cleared",
+            "fingerprint",
+            "sent_at",
+            "deadline",
+            "payload",
+            "status",
+            "attempts",
+            "error",
+            "op_created",
+            "op_updated",
+            "time_created",
+            "time_updated")
+        SELECT jsonb_agg(j_ret) FROM j_ret INTO expired;
+        RETURN false;
+    END;
+    END IF;
+    IF ((o_payload ->> 'senderId') != (i_envelope ->> 'senderId')) OR ((o_payload ->> 'messageId') != (i_envelope ->> 'messageId')) OR ((o_payload ->> 'mediaId') != (i_envelope ->> 'mediaId')) OR ((o_payload ->> 'url') != (i_envelope ->> 'url')) THEN
+      RAISE EXCEPTION 'Import receipt identity changed';
+    END IF;
+    DECLARE
+      updated JSONB;
+    BEGIN
+      WITH j_ret AS (  
+        UPDATE "finfolk"."SocialEvent" SET
+          "payload" = (o_payload || jsonb_build_object(
+          'importSource',
+          i_envelope -> 'importSource',
+          'importProof',
+          i_envelope -> 'importProof'
+        ))::JSONB,
+          "op_updated" = (op ->> 'id')::UUID,
+          "time_updated" = (op ->> 'time')::BIGINT
+        WHERE "id" = i_event_id
+        RETURNING
+          "id",
+          "provider",
+          "namespace",
+          "key",
+          "account_id",
+          "inbox_id",
+          "message_id",
+          "channel",
+          "generation",
+          "account_generation",
+          "content_cleared",
+          "fingerprint",
+          "sent_at",
+          "deadline",
+          "payload",
+          "status",
+          "attempts",
+          "error",
+          "op_created",
+          "op_updated",
+          "time_created",
+          "time_updated")
+      SELECT jsonb_agg(j_ret) FROM j_ret INTO updated;
+      RETURN true;
+    END;
   END;
 
 $$ LANGUAGE 'plpgsql';
@@ -12113,7 +13613,7 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".public_session_detail(
         END IF;
       END;
     END LOOP;
-    RETURN (i_session - 'dives') || jsonb_build_object('photos',('[]')::JSONB,'linkedMedia',o_links);
+    RETURN i_session || jsonb_build_object('photos',('[]')::JSONB,'linkedMedia',o_links);
   END;
 
 $$ LANGUAGE 'plpgsql';
@@ -12572,7 +14072,7 @@ CREATE TABLE IF NOT EXISTS "finfolk"."FinnieEntry" (
 -- finfolkdb.fn.social.social-commands/social-command-registry 
 CREATE OR REPLACE FUNCTION "finfolk_rpc".social_command_registry() RETURNS JSONB AS $$
 BEGIN
-  RETURN ('{"help":{"public":true},"ping":{"public":true},"site":{"public":true},"privacy":{"public":true},"status":{"public":true},"claim":{"public":true,"privateChannel":true,"instagramOnly":true},"connect":{"public":true,"privateChannel":true},"disconnect":{"member":true,"privateChannel":true},"whoami":{"member":true,"privateChannel":true,"mockOnly":true}}')::JSONB;
+  RETURN ('{"help":{"public":true},"ping":{"public":true},"site":{"public":true},"privacy":{"public":true},"status":{"public":true},"claim":{"public":true,"privateChannel":true,"instagramOnly":true},"connect":{"public":true,"privateChannel":true},"disconnect":{"member":true,"privateChannel":true},"import":{"member":true,"instagramOnly":true},"whoami":{"member":true,"privateChannel":true,"mockOnly":true}}')::JSONB;
 END;
 $$ LANGUAGE 'plpgsql' IMMUTABLE PARALLEL SAFE;
 
@@ -13440,264 +14940,6 @@ BEGIN
 END;
 $$ LANGUAGE 'plpgsql';
 
--- finfolkdb.fn.social.social-policy/social-member-allowed 
-CREATE OR REPLACE FUNCTION "finfolk_rpc".social_member_allowed(
-  o_inbox JSONB,
-  i_user UUID
-) RETURNS BOOLEAN AS $$
-BEGIN
-  IF NOT "finfolk".is_user_active(i_user) THEN
-    RETURN false;
-  END IF;
-  IF (o_inbox ->> 'provider') != 'mock' THEN
-    DECLARE
-    v_verified BOOLEAN;
-  BEGIN
-    SELECT exists(SELECT 1 FROM "finfolk"."User"
-      WHERE "id" = i_user AND "deleted" = false AND "email_verified" = true) INTO v_verified;
-      IF NOT v_verified THEN
-        RETURN false;
-      END IF;
-  END;
-  END IF;
-  DECLARE
-    o_operated JSONB;
-  BEGIN
-    WITH j_ret AS (  
-      SELECT
-        "id",
-        "user_id",
-        "account_id",
-        "status",
-        "identity_version",
-        "generation",
-        "credential_ciphertext",
-        "access_expires_at",
-        "refresh_expires_at",
-        "credential_lease",
-        "lease_until",
-        "share_posts",
-        "public_points",
-        "capabilities",
-        "granted_scopes",
-        "cursor",
-        "last_success",
-        "next_at",
-        "failures",
-        "provider_data",
-        "audit_id",
-        "op_created",
-        "op_updated",
-        "time_created",
-        "time_updated"
-      FROM "finfolk"."SocialConnection"
-      WHERE "account_id" = (o_inbox ->> 'social_account_id')::UUID
-      AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
-      LIMIT 1)
-    SELECT to_jsonb(j_ret) FROM j_ret INTO o_operated;
-    RETURN NOT "finfolk".is_user_blocked(i_user,(o_operated ->> 'user_id')::UUID);
-  END;
-END;
-$$ LANGUAGE 'plpgsql';
-
--- finfolkdb.fn.social.social-policy/social-rollout-error 
-CREATE OR REPLACE FUNCTION "finfolk_rpc".social_rollout_error(
-  o_inbox JSONB,
-  o_event JSONB
-) RETURNS TEXT AS $$
-BEGIN
-  IF o_event IS NULL OR ((o_event ->> 'generation')::INTEGER != (o_inbox ->> 'generation')::INTEGER) THEN
-    RETURN 'generation_changed';
-  END IF;
-  IF (o_event ->> 'deadline')::BIGINT <= (1000000 * extract(epoch FROM now()))::BIGINT THEN
-    RETURN 'deadline_expired';
-  END IF;
-  DECLARE
-    v_started BIGINT;
-  BEGIN
-    v_started := (((o_inbox -> 'checks') -> 'socialActivation') ->> 'activatedAt')::BIGINT;
-    IF v_started IS NOT NULL AND ((o_event ->> 'sent_at')::BIGINT < (v_started - 1000000)) THEN
-      RETURN 'predates_rollout';
-    END IF;
-  END;
-  IF ((o_inbox ->> 'mode') = 'pilot') AND NOT jsonb_exists(
-    o_inbox -> 'pilot_sender_ids',
-    (o_event -> 'payload') ->> 'senderId'
-  ) THEN
-    RETURN 'audience_changed';
-  END IF;
-  RETURN null;
-END;
-$$ LANGUAGE 'plpgsql';
-
--- finfolkdb.fn.social.social-policy/social-work-policy-error 
-CREATE OR REPLACE FUNCTION "finfolk_rpc".social_work_policy_error(
-  o_inbox JSONB,
-  o_event JSONB,
-  o_command JSONB
-) RETURNS TEXT AS $$
-
-  DECLARE
-    v_name TEXT;
-  BEGIN
-    v_name := coalesce(
-      o_command ->> 'command',
-      ((o_event -> 'payload') -> 'parsed') ->> 'command'
-    );
-    DECLARE
-      v_rollout TEXT;
-    BEGIN
-      v_rollout := "finfolk_rpc".social_rollout_error(o_inbox,o_event);
-      IF v_rollout is not null  THEN
-        RETURN v_rollout;
-      END IF;
-    END;
-    IF (v_name != 'none') AND NOT jsonb_exists(o_inbox -> 'enabled_commands',v_name) THEN
-      RETURN 'command_disabled';
-    END IF;
-    IF (v_name = 'whoami') AND ((o_inbox ->> 'provider') != 'mock') THEN
-      RETURN 'mock_only';
-    END IF;
-    IF ((o_event ->> 'channel') = 'message') AND ((v_name = 'claim') OR (v_name = 'connect') OR (v_name = 'status') OR (v_name = 'whoami')) THEN
-      DECLARE
-      o_account JSONB;
-    BEGIN
-      WITH j_ret AS (  
-          SELECT
-            "id",
-            "provider",
-            "namespace",
-            "external_id",
-            "handle",
-            "display_name",
-            "generation",
-            "provider_data",
-            "audit_id",
-            "op_created",
-            "op_updated",
-            "time_created",
-            "time_updated"
-          FROM "finfolk"."SocialAccount"
-          WHERE "id" = (o_event ->> 'account_id')::UUID
-          LIMIT 1)
-        SELECT to_jsonb(j_ret) FROM j_ret INTO o_account;
-        IF (o_event ->> 'account_generation')::INTEGER != (o_account ->> 'generation')::INTEGER THEN
-          RETURN 'identity_changed';
-        END IF;
-    END;
-    END IF;
-    IF o_command ->> 'owner_id' IS NOT NULL AND ((v_name = 'status') OR (v_name = 'whoami')) THEN
-      DECLARE
-      o_connection JSONB;
-    BEGIN
-      WITH j_ret AS (  
-          SELECT
-            "id",
-            "user_id",
-            "account_id",
-            "status",
-            "identity_version",
-            "generation",
-            "credential_ciphertext",
-            "access_expires_at",
-            "refresh_expires_at",
-            "credential_lease",
-            "lease_until",
-            "share_posts",
-            "public_points",
-            "capabilities",
-            "granted_scopes",
-            "cursor",
-            "last_success",
-            "next_at",
-            "failures",
-            "provider_data",
-            "audit_id",
-            "op_created",
-            "op_updated",
-            "time_created",
-            "time_updated"
-          FROM "finfolk"."SocialConnection"
-          WHERE "id" = (o_command ->> 'connection_id')::UUID
-          AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
-          LIMIT 1
-          FOR SHARE)
-        SELECT to_jsonb(j_ret) FROM j_ret INTO o_connection;
-        IF o_connection IS NULL OR o_command ->> 'identity_version' IS NULL OR ((o_connection ->> 'account_id')::UUID != (o_event ->> 'account_id')::UUID) OR ((o_connection ->> 'user_id')::UUID != (o_command ->> 'owner_id')::UUID) OR ((o_connection ->> 'identity_version')::UUID != (o_command ->> 'identity_version')::UUID) OR NOT "finfolk_rpc".social_member_allowed(o_inbox,(o_command ->> 'owner_id')::UUID) THEN
-          RETURN 'member_restricted';
-        END IF;
-    END;
-    END IF;
-    IF (o_command -> 'result') ->> 'postId' is not null  THEN
-      DECLARE
-      o_post JSONB;
-        o_viewer JSONB;
-    BEGIN
-      WITH j_ret AS (  
-          SELECT
-            "id",
-            "owner_id",
-            "site_id",
-            "url",
-            "platform",
-            "creator_handle",
-            "status",
-            "public_consent",
-            "rejection_reason",
-            "reviewed_by_id",
-            "reviewed_at",
-            "audit_id",
-            "rev_id",
-            "op_created",
-            "op_updated",
-            "time_created",
-            "time_updated"
-          FROM "finfolk"."SocialPost"
-          WHERE "id" = ((o_command -> 'result') ->> 'postId')::UUID
-          LIMIT 1)
-        SELECT to_jsonb(j_ret) FROM j_ret INTO o_post;
-        WITH j_ret AS (  
-          SELECT
-            "id",
-            "user_id",
-            "account_id",
-            "status",
-            "identity_version",
-            "generation",
-            "credential_ciphertext",
-            "access_expires_at",
-            "refresh_expires_at",
-            "credential_lease",
-            "lease_until",
-            "share_posts",
-            "public_points",
-            "capabilities",
-            "granted_scopes",
-            "cursor",
-            "last_success",
-            "next_at",
-            "failures",
-            "provider_data",
-            "audit_id",
-            "op_created",
-            "op_updated",
-            "time_created",
-            "time_updated"
-          FROM "finfolk"."SocialConnection"
-          WHERE "account_id" = (o_event ->> 'account_id')::UUID
-          AND "status" = ('active')::"finfolk"."EnumSocialConnectionStatus"
-          LIMIT 1)
-        SELECT to_jsonb(j_ret) FROM j_ret INTO o_viewer;
-        IF o_post IS NULL OR ((o_post ->> 'status') != 'approved') OR NOT (o_post ->> 'public_consent')::BOOLEAN OR ((o_post ->> 'url') != (o_command ->> 'source_url')) OR NOT "finfolk".is_user_active((o_post ->> 'owner_id')::UUID) OR "finfolk".is_user_blocked((o_viewer ->> 'user_id')::UUID,(o_post ->> 'owner_id')::UUID) THEN
-          RETURN 'publication_withdrawn';
-        END IF;
-    END;
-    END IF;
-    RETURN null;
-  END;
-
-$$ LANGUAGE 'plpgsql';
-
 -- finfolkdb.fn.messaging.messaging-chat/receive-chat-message 
 CREATE OR REPLACE FUNCTION "finfolk_rpc".receive_chat_message(
   i_application UUID,
@@ -14544,7 +15786,10 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".receive_social_event(
     v_key := "concat"(CASE WHEN v_channel = 'message' THEN 'message:'
     WHEN true THEN 'comment:'
     END,v_message);
-    v_fingerprint := "encode"("digest"((o_input - 'eventId')::TEXT,'sha256'),'hex');
+    v_fingerprint := "encode"("digest"(
+      (o_input - 'eventId' - 'importProof' - 'importSource')::TEXT,
+      'sha256'
+    ),'hex');
     DECLARE
       o_existing JSONB;
     BEGIN
@@ -14917,10 +16162,11 @@ BEGIN
 END;
 $$ LANGUAGE 'plpgsql';
 
--- finfolkdb.fn.social.social-events/process-social-event 
-CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
+-- finfolkdb.fn.social.social-events/process-selected-social-event 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".process_selected_social_event(
   i_application UUID,
   i_inbox UUID,
+  i_selected UUID,
   o_op JSONB
 ) RETURNS JSONB AS $$
 
@@ -14994,7 +16240,7 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
           "time_created",
           "time_updated"
         FROM "finfolk"."SocialEvent"
-        WHERE "inbox_id" = i_inbox AND "status" = 'queued'
+        WHERE "id" = i_selected AND "inbox_id" = i_inbox AND "status" = 'queued'
         ORDER BY "time_created","id" ASC
         LIMIT 1
         FOR UPDATE SKIP LOCKED)
@@ -15110,7 +16356,7 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
             RETURN jsonb_build_object('id',v_event,'status','ignored');
         END;
         END IF;
-        IF (v_name = 'claim') OR (v_name = 'connect') OR ((v_name = 'status') AND (v_channel = 'message')) OR (v_name = 'whoami') OR (v_name = 'disconnect') THEN
+        IF (v_name = 'import') OR (v_name = 'claim') OR (v_name = 'connect') OR ((v_name = 'status') AND (v_channel = 'message')) OR (v_name = 'whoami') OR (v_name = 'disconnect') THEN
           DECLARE
           o_account JSONB;
             o_current JSONB;
@@ -15259,6 +16505,18 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
                 v_state := 'limited';
                 v_status := 'rejected';
                 o_result := jsonb_build_object('error','connect_rate_limited');
+              ELSIF v_name = 'import' THEN
+                IF v_owner IS NOT NULL AND (v_channel = 'mention') AND ((o_inbox ->> 'provider') = 'instagram') THEN
+                  v_reply := "finfolk_rpc".commit_instagram_import(
+                    i_inbox,
+                    v_owner,
+                    o_payload -> 'importProof',
+                    o_payload -> 'importSource',
+                    o_op
+                  );
+                ELSE
+                  v_reply := 'Connect Instagram in FinFolk before importing your own posts.';
+                END IF;
               ELSIF v_name = 'disconnect' THEN
                 IF v_owner IS NOT NULL AND "finfolk_rpc".disconnect_social_connection(
                   i_application,
@@ -15535,6 +16793,7 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
         BEGIN
           WITH j_ret AS (  
             UPDATE "finfolk"."SocialEvent" SET
+              "payload" = (o_payload - 'importSource' - 'importProof')::JSONB,
               "status" = (v_status)::TEXT,
               "attempts" = ((o_event ->> 'attempts')::INTEGER + 1)::INTEGER,
               "op_updated" = (o_op ->> 'id')::UUID,
@@ -15575,6 +16834,88 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
         END;
       END;
     END;
+  END;
+
+$$ LANGUAGE 'plpgsql';
+
+-- finfolkdb.fn.social.social-events/process-social-event 
+CREATE OR REPLACE FUNCTION "finfolk_rpc".process_social_event(
+  i_application UUID,
+  i_inbox UUID,
+  o_op JSONB
+) RETURNS JSONB AS $$
+
+  DECLARE
+    box JSONB;
+    event JSONB;
+  BEGIN
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "social_account_id",
+        "key",
+        "application_id",
+        "provider",
+        "account_id",
+        "username",
+        "credential_ciphertext",
+        "token_expires_at",
+        "credential_lease",
+        "credential_lease_until",
+        "mode",
+        "enabled_commands",
+        "pilot_sender_ids",
+        "generation",
+        "checks",
+        "last_webhook_at",
+        "last_command_at",
+        "last_reply_at",
+        "time_updated",
+        "backoff_until",
+        "action_checkpoint",
+        "delivery_checkpoint",
+        "event_checkpoint",
+        "proof_checkpoint",
+        "provider_scope"
+      FROM "finfolk"."MessagingAccount"
+      WHERE "id" = i_inbox AND "application_id" = i_application
+      LIMIT 1
+      FOR UPDATE)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO box;
+    WITH j_ret AS (  
+      SELECT
+        "id",
+        "provider",
+        "namespace",
+        "key",
+        "account_id",
+        "inbox_id",
+        "message_id",
+        "channel",
+        "generation",
+        "account_generation",
+        "content_cleared",
+        "fingerprint",
+        "sent_at",
+        "deadline",
+        "payload",
+        "status",
+        "attempts",
+        "error",
+        "op_created",
+        "op_updated",
+        "time_created",
+        "time_updated"
+      FROM "finfolk"."SocialEvent"
+      WHERE "inbox_id" = i_inbox AND "status" = 'queued'
+      ORDER BY "time_created","id" ASC
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED)
+    SELECT to_jsonb(j_ret) FROM j_ret INTO event;
+    IF event is null  THEN
+      RETURN null;
+    END IF;
+    RETURN "finfolk_rpc".process_selected_social_event(i_application,i_inbox,(event ->> 'id')::UUID,o_op);
   END;
 
 $$ LANGUAGE 'plpgsql';
@@ -18145,7 +19486,7 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".scrub_social_content(
           WITH j_ret AS (  
             UPDATE "finfolk"."SocialEvent" SET
               "content_cleared" = (true)::BOOLEAN,
-              "payload" = (((o_event -> 'payload') - 'body') || jsonb_build_object(
+              "payload" = (((o_event -> 'payload') - 'body' - 'importSource' - 'importProof') || jsonb_build_object(
               'contentCleared',
               true,
               'parsed',
@@ -20299,37 +21640,6 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".complete_social_page_claim(
 
 $$ LANGUAGE 'plpgsql';
 
--- finfolkdb.common.type-media-import/MediaImport 
-CREATE TABLE IF NOT EXISTS "finfolk"."MediaImport" (
-  "id" UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  "owner_id" UUID NOT NULL REFERENCES "finfolk"."User"("id") ON DELETE CASCADE,
-  "connection_id" UUID REFERENCES "finfolk"."SocialConnection"("id"),
-  "provider_namespace" TEXT NOT NULL DEFAULT '',
-  "platform" "finfolk"."EnumSocialProvider" NOT NULL,
-  "provider_id" TEXT NOT NULL,
-  "url" TEXT NOT NULL,
-  "kind" TEXT NOT NULL DEFAULT 'post',
-  "posted_at" BIGINT,
-  "day" DATE,
-  "site_id" UUID REFERENCES "finfolk"."Site"("id"),
-  "location_name" TEXT NOT NULL DEFAULT '',
-  "candidates" JSONB NOT NULL DEFAULT '[]',
-  "notes" TEXT NOT NULL DEFAULT '',
-  "session_id" UUID REFERENCES "finfolk"."DiveSession"("id") ON DELETE SET NULL,
-  "status" "finfolk"."EnumMediaImportStatus" NOT NULL DEFAULT 'active',
-  "edited" BOOLEAN NOT NULL DEFAULT false,
-  "assignment_key" UUID,
-  "op_created" UUID,
-  "op_updated" UUID,
-  "time_created" BIGINT,
-  "time_updated" BIGINT,
-  UNIQUE ("owner_id","provider_namespace","platform","provider_id"),
-  CONSTRAINT array_candidates CHECK (jsonb_typeof("candidates") = 'array'),
-  CONSTRAINT fk_media_import_session_owner FOREIGN KEY (owner_id,session_id) REFERENCES "finfolk"."DiveSession"(owner_id,id),
-  CONSTRAINT fk_media_import_connection_owner FOREIGN KEY (owner_id,connection_id) REFERENCES "finfolk"."SocialConnection"(user_id,id)
-);
-CREATE INDEX ON "finfolk"."MediaImport" ("owner_id");
-
 -- finfolkdb.fn.social.social-messaging/receive-social-message 
 CREATE OR REPLACE FUNCTION "finfolk_rpc".receive_social_message(
   i_application UUID,
@@ -21360,6 +22670,8 @@ CREATE OR REPLACE FUNCTION "finfolk_rpc".claim_social_delivery(
                 WHEN true THEN jsonb_build_object(
                   'mediaId',
                   (o_event -> 'payload') ->> 'mediaId',
+                  'sourceUrl',
+                  (o_event -> 'payload') ->> 'url',
                   'commentOrigin',
                   (o_event -> 'payload') ->> 'commentOrigin',
                   'bodyHash',

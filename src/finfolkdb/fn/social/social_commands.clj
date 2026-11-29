@@ -12,7 +12,7 @@
   []
   (return
    (:jsonb
-    "{\"help\":{\"public\":true},\"ping\":{\"public\":true},\"site\":{\"public\":true},\"privacy\":{\"public\":true},\"status\":{\"public\":true},\"claim\":{\"public\":true,\"privateChannel\":true,\"instagramOnly\":true},\"connect\":{\"public\":true,\"privateChannel\":true},\"disconnect\":{\"member\":true,\"privateChannel\":true},\"whoami\":{\"member\":true,\"privateChannel\":true,\"mockOnly\":true}}")))
+    "{\"help\":{\"public\":true},\"ping\":{\"public\":true},\"site\":{\"public\":true},\"privacy\":{\"public\":true},\"status\":{\"public\":true},\"claim\":{\"public\":true,\"privateChannel\":true,\"instagramOnly\":true},\"connect\":{\"public\":true,\"privateChannel\":true},\"disconnect\":{\"member\":true,\"privateChannel\":true},\"import\":{\"member\":true,\"instagramOnly\":true},\"whoami\":{\"member\":true,\"privateChannel\":true,\"mockOnly\":true}}")))
 
 (defn.pg ^{:props [:immutable :parallel-safe]}
   parse-social-command

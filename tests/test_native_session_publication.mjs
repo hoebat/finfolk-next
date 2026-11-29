@@ -26,7 +26,7 @@ try{
  const expected=[{id:'ig',platform:'instagram',url:'https://www.instagram.com/p/abc/',kind:'post'},{id:'tt',platform:'tiktok',url:'https://www.tiktok.com/@diver/video/123456789',kind:'video'}];
  assert.deepEqual(publicSessionMedia(links),expected);
  const published=await rpc('ret_public_session',[id]);
- assert.deepEqual(published.linkedMedia,expected);assert.deepEqual(published.photos,[]);assert.equal(published.dives,undefined);
+ assert.deepEqual(published.linkedMedia,expected);assert.deepEqual(published.photos,[]);assert.deepEqual(published.dives,[{depthMetres:10}]);
  assert.ok(!JSON.stringify(published).includes('PRIVATE_'));
  const visible=await rpc('ret_visible_session',[other,id]);assert.deepEqual(visible,published);
  const list=await rpc('ret_public_sessions',[{owner}]);assert.deepEqual(list.sessions,[published]);
@@ -37,5 +37,5 @@ try{
  await rpc('set_session_visibility',[owner,id,'public',true]);
  assert.equal((await query('SELECT r.index FROM finfolk."DiveSession" s JOIN finfolk."Rev" r ON r.id=s.rev_id WHERE s.id=$1',[id]))[0].index,revision,'Publishing retries do not add a revision');
  await rpc('set_session_visibility',[owner,id,'private',true]);assert.equal(await rpc('ret_public_session',[id]),null);assert.deepEqual((await rpc('ret_public_sessions',[{owner}])).sessions,[]);
- console.log('SESSION_PUBLICATION_PASS: owner/verification gates, attached social links, safe public projection, private photos/inbox/dives, public detail/list consistency, retry and unpublish.');
+ console.log('SESSION_PUBLICATION_PASS: owner/verification gates, attached social links, safe public projection, private photos/inbox, public dives, public detail/list consistency, retry and unpublish.');
 }finally{await db.close();}
